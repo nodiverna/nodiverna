@@ -8,7 +8,9 @@
 // unknown tool or a bad input, the rights read again per question, and no tool
 // queues a job or writes a row. Also device_gpu_drivers (never a forced
 // lookup, no URL or GPU IDs, missingRight without view) and device_features. device_jobs omits a job whose
-// output has the management scope for a viewer without manage.
+// output has the management scope for a viewer without manage. Also
+// scriptLineCount (lib/assistant-config.ts): each kind of line break, blank and
+// trailing lines, and the longest valid script.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -29,6 +31,16 @@ try{
  const monitor=await actor('monitor@tools.test',['view'],'device',deviceId);
  const full=await actor('full@tools.test',['view','diagnose','defender.read','security.events','runbooks.read'],'device',deviceId);
  const run=async(as,name,input={},serverId=deviceId)=>{const context=await tools.assistantToolContext(as,serverId,now);const outcome=await tools.runAssistantTool(context,name,input);return {...outcome,json:JSON.parse(outcome.content)};};
+
+ // ---- The line count of a proposed script ----
+ for(const [script,lines] of [
+  ['a',1],['a\nb',2],['a\r\nb',2],['a\rb',2],['a\nb\r\nc\rd',4],['a\n\rb',3],
+  ['a\n\nb',3],['a\r\n\r\nb\r\n',3],['\na',2],['a\n',1],['a\r\n\r\n',1],['a\r\r',1],['a\r\n\n\r',1],
+  ['a\n ',2],['a\n \n',2],['',1],['\n',1],['\r',1],['\r\n\r\n',1],['\n\r\n\r',1],
+ ])check(config.scriptLineCount(script),lines,`the line count of ${JSON.stringify(script)}`);
+ // No time limit: a count that is not linear does not finish here, and scripts/test.mjs stops the file.
+ const breaks='a'+'\r\n'.repeat(3999)+'x';
+ check([breaks.length,config.validAssistantScript(breaks),config.scriptLineCount(breaks)],[config.assistantCommandLimits.scriptChars,true,4000],'the longest valid script, almost only line breaks');
 
  // ---- The tool list ----
  check(tools.assistantToolSpecs.map(spec=>spec.name),[...config.assistantToolNames],'every read tool, in the order of the config');

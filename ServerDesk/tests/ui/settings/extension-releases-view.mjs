@@ -19,7 +19,7 @@ let checks=0;
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const render=(element,locale='en')=>renderToStaticMarkup(h(LocaleProvider,{locale},element));
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const nodes=node=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(nodes):[node,...[node.props?.children,node.props?.wide].flat(Infinity).flatMap(nodes)];
 const hooks={cursor:0,states:[]};
 const internals=React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;

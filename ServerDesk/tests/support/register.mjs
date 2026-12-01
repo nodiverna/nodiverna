@@ -143,7 +143,7 @@ function matchAlias(specifier) {
 
 function resolveAlias(specifier, match) {
   for (const target of match.alias.targets) {
-    const found = probe(path.resolve(state.baseDir, target.replace('*', match.star)));
+    const found = probe(path.resolve(state.baseDir, target.replaceAll('*', () => match.star)));
     if (found) return found;
   }
   return null;

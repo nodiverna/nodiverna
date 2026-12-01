@@ -41,7 +41,7 @@ const contractions = ["it's", "that's", "there's", "you're", "we're", "they're",
 const wordEdge = (alternatives) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternatives.join('|')})(?![\\p{L}\\p{N}_])`, 'iu');
 const germanLetter = /[äöüÄÖÜß]/;
 const stopWord = wordEdge(stopWords);
-const contraction = wordEdge([String.raw`\p{L}*n['’]t`, ...contractions.map((word) => word.replace("'", "['’]"))]);
+const contraction = wordEdge([String.raw`\p{L}*n['’]t`, ...contractions.map((word) => word.replaceAll("'", "['’]"))]);
 const isWord = (token) => /[\p{L}\p{N}]/u.test(token);
 
 // A bold portal label looks German if it has a German letter, a German

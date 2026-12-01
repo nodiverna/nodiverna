@@ -11,7 +11,7 @@ import {de} from '../../support/i18n-stubs.mjs';
 let checks=0;
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const harness=panelHarness({hooked:['ui/shell/job-detail.tsx']});
 const Drawer=harness.load('ui/shell/job-detail.tsx').default;
 const now=1800000000000,owner={id:'owner',label:'Owner',permissions:['*']};
