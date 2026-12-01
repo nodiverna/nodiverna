@@ -55,6 +55,7 @@ import {Btn,IconBtn,Menu,Notice,Skeleton,type MenuEntry} from '@/ui/kit/kit';
 import {RetryAction} from '@/ui/kit/analysis-tab';
 import {ConfirmDialog} from '@/ui/kit/confirm-dialog';
 import MaintenanceNotice from '@/ui/shell/maintenance-notice';
+import PortalUpdateNotice from '@/ui/shell/portal-update-notice';
 import PreviousSecretNotice from '@/ui/shell/previous-secret-notice';
 import {DeviceNameDrawer} from '@/ui/devices/device/device-name';
 import EmergencyAlarmNotice from '@/ui/shell/emergency-alarm-notice';
@@ -895,6 +896,7 @@ export default function RedesignConsole({viewer:initialViewer}:{viewer:Viewer}){
      {!demo&&<MaintenanceNotice status={data?.maintenance}/>}
      {!demo&&<PreviousSecretNotice removable={data?.previousSecretRemovable}/>}
      {!demo&&<EmergencyAlarmNotice alarms={data?.emergencyAlarms} onAcknowledged={()=>void refresh(true)}/>}
+     {!demo&&<PortalUpdateNotice update={data?.portalUpdate}/>}
      {!data&&!demo&&!error&&view!=='account'?<Skeleton variant={view==='dashboard'?'cards':'table'} label={t('console.loadingDevices')} after={15000} action={<RetryAction onRetry={()=>void refresh()}/>}/>:<>
       {/* The Dashboard: its header is the page header of its node, with the page's own actions. */}
       {view==='dashboard'&&page&&<DashboardView

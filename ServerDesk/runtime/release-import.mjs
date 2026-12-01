@@ -10,6 +10,7 @@ import { sql } from './database.mjs';
 import { pluginImportAuditActions, releaseImportAuditActions } from './audit-actions.mjs';
 import { isReleaseDownloadPath, releaseFileEntries } from './release-manifest.mjs';
 import { manifestSchema, pluginManifestSchema } from './release-schema.mjs';
+import { storePortalReleases } from './portal-releases.mjs';
 import { portalVersion } from './portal-version.mjs';
 import { baseVersionSource, devSuffixSource } from './release-version.mjs';
 
@@ -50,6 +51,8 @@ import { baseVersionSource, devSuffixSource } from './release-version.mjs';
  * Owner asks for it (reimport_requested_at, Import again); the next check then
  * imports it, also outside the newest three. A folder import is always
  * deliberate. A successful import removes the record in its transaction.
+ * The same list holds the portal releases vX.Y.Z: each check that reads the list
+ * also stores them (runtime/portal-releases.mjs). An error there is only logged.
  *
  * The repository is public: every request goes out without sign-in, so
  * GitHub allows about 60 requests per hour for each IP address (up to three
@@ -231,7 +234,8 @@ function nextPage(link) {
 /**
  * The release list: up to listPages pages of 100 releases, following only the
  * rel="next" link; each page has its own size cap. A page that cannot be read
- * fails the whole list.
+ * fails the whole list. `complete` is false when the list goes on after the
+ * last page that was read.
  */
 async function listReleases(fetcher) {
   const signal = AbortSignal.timeout(releaseImportLimits.listTimeoutMs), list = [];
@@ -247,7 +251,7 @@ async function listReleases(fetcher) {
     list.push(...items);
     url = next;
   }
-  return list;
+  return { list, complete: url === null };
 }
 
 /** The time of publication of a GitHub release in milliseconds; 0 when it has none. */
@@ -255,17 +259,15 @@ const publishedAt = item => { const time = Date.parse(typeof item.published_at =
 const assetsOf = item => Array.isArray(item.assets) ? item.assets : [];
 
 /**
- * The candidates of one check: published releases (not draft, not prerelease)
+ * The candidates of one check in the release list: published releases (not draft, not prerelease)
  * with a tag agent-vX.Y.Z, the 3 highest versions, then the releases with a tag
  * plugin-<name>-vX.Y.Z, the 3 highest versions of each plugin name. With
  * `devBuilds` also the published pre-releases with a dev tag: the 3 newest by
  * published_at for the agent and for each plugin name. Then every tag in
  * `requested` that is not among them (Import again), by the same rules;
- * `missing` are the requested tags that are no eligible release in the list. A
- * list that cannot be read fails the whole check.
+ * `missing` are the requested tags that are no eligible release in the list.
  */
-async function listCandidates(fetcher, { devBuilds = false, requested = [] } = {}) {
-  const list = await listReleases(fetcher);
+function listCandidates(list, { devBuilds = false, requested = [] } = {}) {
   const visible = list.filter(item => item && typeof item === 'object' && item.draft === false && typeof item.tag_name === 'string');
   const published = visible.filter(item => item.prerelease === false);
   const agents = published
@@ -661,6 +663,19 @@ async function checkFailed(database, { holder, clock }, row) {
 }
 
 /**
+ * The portal part of a check: stores the portal releases of its list under its
+ * lease. It never throws: every error is logged, also a lost lease. The agent
+ * part then finds the lost lease itself at its next write.
+ */
+async function checkPortalReleases(database, { list, complete, holder, clock, log }) {
+  try {
+    await storePortalReleases(database, { list, complete, readAt: clock(), assertLease: tx => assertLease(tx, holder) });
+  } catch (error) {
+    log(`ServerDesk: The portal releases were not stored (${error instanceof Error ? error.message : String(error)}). The next check tries again.`);
+  }
+}
+
+/**
  * Deletes the chunks below releaseChunkPrefix that no file row of an agent or
  * plugin release references and that were written more than unusedMs ago. A
  * chunk that a stored release shared with a deleted one stays. It pages
@@ -715,6 +730,8 @@ export async function cleanupReleaseChunks(database, { storage, clock = Date.now
  * Returns {status:'not-requested'} or {status:'skipped'} (lease held) without
  * a request, {status:'ok'|'failed', imported, present, failed, removedChunks}
  * after a check. A failed list fails the check; a failed release does not.
+ * Before the imports, the portal releases of the list are stored. An error
+ * there is logged and changes neither the result nor the state of the check.
  * The chunk cleanup runs after the imports, also after a failed list.
  * @param {any} database
  * @param {{trigger?: 'maintenance'|'request', storage: any, fetch?: typeof globalThis.fetch,
@@ -758,7 +775,9 @@ export async function runReleaseCheck(database, {
   try {
     let candidates = [], missing = [], listFailure = null;
     try {
-      ({ candidates, missing } = await listCandidates(fetcher, { devBuilds: lease.devBuilds, requested: lease.wanted.map(item => item.tag) }));
+      const { list, complete } = await listReleases(fetcher);
+      await checkPortalReleases(database, { list, complete, holder, clock, log });
+      ({ candidates, missing } = listCandidates(list, { devBuilds: lease.devBuilds, requested: lease.wanted.map(item => item.tag) }));
     } catch (error) {
       if (!(error instanceof ReleaseImportFailure)) throw error;
       listFailure = error;

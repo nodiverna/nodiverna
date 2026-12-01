@@ -18,13 +18,13 @@ import {customerViewAvailable,fleetScopeTabs,scopeTabGroups,type FleetScope,type
 /** The rail areas, plus the account page in the account menu. */
 export type Area='dashboard'|'devices'|'automation'|'settings'|'account';
 /** The lucide-react icons of the nodes (ui/shell/nav-icons.ts). */
-export type NavIcon='MonitorSmartphone'|'HeartPulse'|'Siren'|'History'|'ServerCog'|'Lock'|'ShieldCheck'|'CircuitBoard'|'Activity'|'BadgeCheck'|'ChartColumn'|'Rocket'|'BellRing'|'Send'|'Tag'|'Server'|'Play'|'Package'|'Settings'|'Settings2'|'CalendarClock'|'GitCompareArrows'|'ClipboardCheck'|'UserRound'|'Users'|'LogIn'|'KeyRound'|'Building2'|'ShieldAlert'|'Sparkles'|'ScrollText'|'Wrench'|'Download'|'PackageX'|'LifeBuoy'|'LayoutDashboard'|'Cpu'|'Monitor'|'ChevronRight'|'Puzzle'|'Palette';
+export type NavIcon='ArrowUpCircle'|'MonitorSmartphone'|'HeartPulse'|'Siren'|'History'|'ServerCog'|'Lock'|'ShieldCheck'|'CircuitBoard'|'Activity'|'BadgeCheck'|'ChartColumn'|'Rocket'|'BellRing'|'Send'|'Tag'|'Server'|'Play'|'Package'|'Settings'|'Settings2'|'CalendarClock'|'GitCompareArrows'|'ClipboardCheck'|'UserRound'|'Users'|'LogIn'|'KeyRound'|'Building2'|'ShieldAlert'|'Sparkles'|'ScrollText'|'Wrench'|'Download'|'PackageX'|'LifeBuoy'|'LayoutDashboard'|'Cpu'|'Monitor'|'ChevronRight'|'Puzzle'|'Palette';
 /** The help topics (ui/shell/help-panel.tsx). */
 export type HelpTopic='dashboard'|'fleet'|'problems'|'alarms'|'alert-rules'|'notifications'|'tags'
  |'software'|'extensions'|'os-support'|'encryption'|'protection'|'drivers'|'reliability'|'certificates'|'autostart'
  |'device-overview'|'device-hardware'|'device-diagnostics'|'device-management'|'device-remote'|'device-automation'|'device-history'|'device-extensions'
  |'device-software'|'device-drivers'|'device-certificates'|'device-autostart'|'device-defender'|'dhcp'|'dns'
- |'assistant'|'usageData'|'customers'|'branding'|'sessions'|'entra'|'retention'|'vulnerabilities'|'access'|'automation'|'agent-releases'|'extension-releases'|'agents'|'account';
+ |'assistant'|'usageData'|'portalUpdate'|'customers'|'branding'|'sessions'|'entra'|'retention'|'vulnerabilities'|'access'|'automation'|'agent-releases'|'extension-releases'|'agents'|'account';
 /** What a visibility rule may look at. viewer is required; the rest is set where the rule needs it. */
 export type NavContext={
  viewer:Pick<Viewer,'permissions'|'canManageDeviceGroups'>;
@@ -127,6 +127,7 @@ const settingsNodes:NavNode[]=[
  agentSettingsNode('extensions','nav.settings.extensions','Puzzle','extension-releases','extensions erweiterungen plugins releases rollout dhcp dns',50.5),
  agentSettingsNode('agent-troubleshooting','nav.settings.agentTroubleshooting','LifeBuoy','agents','agent troubleshooting missing device uninstall fehlersuche deinstallieren',51),
  settingsNode('retention','nav.settings.retention','Wrench','nav.settings.groupSystem','retention','maintenancePage.paletteKeywords',52),
+ settingsNode('portal-update','nav.settings.portalUpdate','ArrowUpCircle','nav.settings.groupSystem','portalUpdate','portalUpdate.paletteKeywords',52.5),
  settingsNode('audit','nav.settings.audit','ScrollText','nav.settings.groupSystem','access','rbac.paletteKeywords',53),
  settingsNode('usage-data','nav.settings.usageData','ChartColumn','nav.settings.groupSystem','usageData','usageData.paletteKeywords',54),
 ];

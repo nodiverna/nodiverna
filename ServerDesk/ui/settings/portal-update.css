@@ -1,0 +1,31 @@
+/* Settings → Portal update (ui/settings/portal-update-page.tsx, ui/settings/release-notes.tsx). Tokens and the 4px grid
+   only. The entrance of the cards is the shared EntranceList. */
+.sdx-portal-update { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sd-space-4); min-width: 0; }
+.sdx-portal-version, .sdx-portal-versions > span { white-space: nowrap; }
+.sdx-portal-state-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sd-space-4); }
+.sdx-card.sdx-portal-state > .sdx-portal-state-body { margin: var(--sd-space-4); }
+/* The focal point: the state pill, then the installed and the latest version. The pill fades its color when a check
+   changes the state. */
+.sdx-portal-answer { display: flex; align-items: flex-start; gap: var(--sd-space-3); min-width: 0; }
+.sdx-portal-answer > div { display: grid; justify-items: start; gap: var(--sd-space-2); min-width: 0; }
+.sdx-portal-answer .sdx-pill { transition: color var(--sd-dur-slow) var(--sd-ease-out), background-color var(--sd-dur-slow) var(--sd-ease-out); }
+:is(.sdx, .sdx-layer) .sdx-portal-versions { margin: 0; font-size: 22px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.sdx-portal-note { margin: 0; color: var(--sd-muted); font-size: 12px; }
+/* The name of a release and its step; the step wraps as a whole. */
+.sdx-portal-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sd-space-2); min-width: 0; }
+.sdx-portal-title > .sdx-tag { flex: none; white-space: nowrap; }
+.sdx-portal-notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sd-space-2); }
+.sdx-portal-notes > h3 { margin: 0; font-size: 13px; font-weight: 650; }
+.sdx-portal-between { padding: var(--sd-space-4) 0; }
+.sdx-portal-between + .sdx-portal-between { border-top: 1px solid var(--sd-soft-line); }
+.sdx-portal-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sd-space-3); }
+.sdx-portal-steps p { margin: 0; }
+.sdx-portal-pinned { display: flex; align-items: flex-start; gap: var(--sd-space-2); color: var(--sd-muted); font-size: 12px; overflow-wrap: anywhere; }
+.sdx-portal-pinned > svg { flex: none; margin-top: 2px; }
+/* The notes read as text: short lines, and a long address breaks instead of making the page wider. */
+.sdx-release-notes { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sd-space-2); max-width: 72ch; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.sdx-release-notes :is(h4, p, ul) { margin: 0; }
+.sdx-release-notes h4 { font-size: 13px; font-weight: 650; }
+.sdx-release-notes ul { display: grid; gap: var(--sd-space-1); padding-left: var(--sd-space-5); list-style: disc; }
+.sdx-release-notes a { color: var(--sd-accent-strong); text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .sdx-portal-answer .sdx-pill { transition: none; } }

@@ -78,6 +78,18 @@ export function releaseSourceState(row:Pick<SourceRow,'lease_until'|'requested_a
  return row.last_status==='failed'?'failed':'idle';
 }
 
+const sourceRow=async():Promise<SourceRow>=>{
+ const row=await db().one<SourceRow>(sql`SELECT lease_until,requested_at,last_started_at,last_finished_at,last_status,last_error,dev_builds FROM agent_release_source WHERE id=1`);
+ if(!row)throw new Error('agent_release_source is missing');
+ return row;
+};
+const lastErrorOf=(row:SourceRow)=>isFailureKey(row.last_error)?row.last_error:null;
+/** The state of the release check and the reason of its last failure, without the lists of the view (Settings → Portal update). */
+export async function releaseCheckStatus(time:number):Promise<{state:ReleaseSourceState;lastError:ReleaseImportErrorKey|null}>{
+ const row=await sourceRow();
+ return {state:releaseSourceState(row,time),lastError:lastErrorOf(row)};
+}
+
 /**
  * Every stored release of both kinds, not verified first, then the newest. The
  * list starts from the stored releases: an import row only names the source, so
@@ -105,14 +117,13 @@ async function storedReleases(blocked:Awaited<ReturnType<typeof deleteBlocks>>):
  */
 export async function releaseSourceView(blocked?:Awaited<ReturnType<typeof deleteBlocks>>):Promise<ReleaseSourceView>{
  const [row,imports,failures,deleted]=await Promise.all([
-  db().one<SourceRow>(sql`SELECT lease_until,requested_at,last_started_at,last_finished_at,last_status,last_error,dev_builds FROM agent_release_source WHERE id=1`),
+  sourceRow(),
   (async()=>storedReleases(blocked??await deleteBlocks()))(),
   db().query<FailureRow>(sql`SELECT tag,kind,version,source,reason,attempted_at FROM agent_release_imports WHERE status='failed' ORDER BY attempted_at DESC,tag DESC LIMIT ${releaseSourceFailureLimit}`),
   db().query<DeletedRow>(sql`SELECT tag,kind,version,deleted_at,reimport_requested_at FROM release_deletions ORDER BY deleted_at DESC,tag DESC`),
  ]);
- if(!row)throw new Error('agent_release_source is missing');
  return {
-  repository:releaseRepository,state:releaseSourceState(row,now()),lastStartedAt:num(row.last_started_at),lastFinishedAt:num(row.last_finished_at),lastError:isFailureKey(row.last_error)?row.last_error:null,devBuilds:row.dev_builds===true,
+  repository:releaseRepository,state:releaseSourceState(row,now()),lastStartedAt:num(row.last_started_at),lastFinishedAt:num(row.last_finished_at),lastError:lastErrorOf(row),devBuilds:row.dev_builds===true,
   imports,
   failures:failures.map(({tag,kind,version,source,reason,attempted_at})=>({tag,kind,version,source,reason:releaseImportReasonKey(reason),attemptedAt:Number(attempted_at)})),
   deleted:deleted.map(({tag,kind,version,deleted_at,reimport_requested_at})=>({tag,kind,version,deletedAt:Number(deleted_at),reimportRequested:num(reimport_requested_at)!==null})),

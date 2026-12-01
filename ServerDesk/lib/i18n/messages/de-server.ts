@@ -606,6 +606,7 @@ const deServer: {[K in keyof typeof enServer]: (typeof enServer)[K] extends stri
   'apiError.password.length': 'Das Passwort muss 15 bis 128 Zeichen enthalten.',
   'apiError.password.lengthBytes': 'Das Passwort muss 15 bis 128 Zeichen enthalten und darf höchstens 1.024 UTF-8-Bytes lang sein.',
   'apiError.policy.permissionMissing': 'Für diese Aktion fehlt die Berechtigung.',
+  'apiError.portalUpdate.ownerOnly': 'Nur ein Owner kann das Portal-Update öffnen.',
   'apiError.rbac.accessPortalRightMissing': 'Für die Zugriffsverwaltung fehlt eine Portalberechtigung.',
   'apiError.rbac.assignedGroupsNeedAssignRight': 'Zugewiesene Gerätegruppen benötigen zusätzlich die Rollenzuweisungsberechtigung.',
   'apiError.rbac.assignmentChanged': 'Die Berechtigung, die Rolle oder der Geltungsbereich hat sich inzwischen geändert. Lade die Seite neu und versuche es erneut.',

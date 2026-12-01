@@ -10,6 +10,7 @@ import CustomersPanel from '@/ui/settings/customers-panel';
 import BrandingPage from '@/ui/settings/branding-page';
 import SessionSettingsPanel from '@/ui/settings/session-settings-panel';
 import EntraSettingsPanel from '@/ui/settings/entra-settings-panel';
+import PortalUpdatePage from '@/ui/settings/portal-update-page';
 import MaintenancePanel from '@/ui/settings/maintenance-panel';
 import NotificationsPanel from '@/ui/settings/notifications-panel';
 import VulnerabilitiesPanel from '@/ui/settings/vulnerabilities-panel';
@@ -42,6 +43,7 @@ export default function AccessWorkspace({section,viewer,servers=[],demo,onRefres
   case 'sessions':return <SessionSettingsPanel viewer={viewer} frame={frame}/>;
   case 'entra':return <EntraSettingsPanel viewer={viewer} frame={frame}/>;
   case 'retention':return <MaintenancePanel viewer={viewer} frame={frame}/>;
+  case 'portal-update':return <PortalUpdatePage frame={frame}/>;
   case 'notification-channels':return <NotificationsPanel viewer={viewer} frame={frame}/>;
   case 'vulnerabilities':return <VulnerabilitiesPanel viewer={viewer} frame={frame}/>;
   case 'assistant':return <AssistantSettingsPanel viewer={viewer} frame={frame}/>;

@@ -20,7 +20,7 @@ import type {MessageKey} from './i18n/translate';
 // address with it without a history entry.
 export type ConsoleView='dashboard'|'devices'|'device'|'add-device'|'automation'|'settings'|'account';
 /** The pages of #settings/<page>. The navigation model (ui/shell/nav-model.ts) places them under their settings group. */
-export const settingsPages=['accounts','user-groups','roles','entra','sessions','customers','branding','notification-channels','vulnerabilities','assistant','agent-releases','extensions','agent-troubleshooting','retention','audit','usage-data'] as const;
+export const settingsPages=['accounts','user-groups','roles','entra','sessions','customers','branding','notification-channels','vulnerabilities','assistant','agent-releases','extensions','agent-troubleshooting','retention','portal-update','audit','usage-data'] as const;
 export type SettingsPage=typeof settingsPages[number];
 /** The agent settings pages, rendered by the console itself (Agent releases, Extensions, Agent troubleshooting). */
 export type AgentSettingsPage='agent-releases'|'extensions'|'agent-troubleshooting';

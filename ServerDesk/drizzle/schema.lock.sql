@@ -1258,6 +1258,21 @@ CREATE TABLE "plugin_releases" (
  CONSTRAINT "plugin_releases_state_check" CHECK ((state = ANY (ARRAY['active'::text, 'disabled'::text])))
 );
 
+CREATE TABLE "portal_releases" (
+ "version" text NOT NULL,
+ "published_at" bigint,
+ "notes" text NOT NULL,
+ "notes_truncated" boolean NOT NULL,
+ CONSTRAINT "portal_releases_pkey" PRIMARY KEY (version)
+);
+
+CREATE TABLE "portal_update_state" (
+ "id" smallint NOT NULL,
+ "checked_at" bigint NOT NULL,
+ CONSTRAINT "portal_update_state_pkey" PRIMARY KEY (id),
+ CONSTRAINT "portal_update_state_single_row" CHECK ((id = 1))
+);
+
 CREATE TABLE "rbac_roles" (
  "id" text NOT NULL,
  "name" text NOT NULL,
