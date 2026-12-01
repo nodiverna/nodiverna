@@ -151,9 +151,11 @@ Below the table, the cards **DHCP scope usage** and **DNS zones** show the data 
 
 ## Settings page
 
-The page **Settings → Extensions** (`#settings/extensions`) is for Owners. It is in the group **Agents**, after **Agent releases**. It shows the table **Extension releases** with the columns **Extension**, **Version**, **Minimum agent**, **Installed on**, **Imported** and **Roll out**.
+The page **Settings → Extensions** (`#settings/extensions`) is for Owners. It is in the group **Agents**, after **Agent releases**. It shows the table **Extension releases** with the columns **Extension**, **Version**, **Minimum agent**, **Installed on** and **Imported**. Each row has a menu with **Roll out…** and **Delete…**.
 
-The release source on **Settings → Agent releases** imports the extension releases. Thus the page has no own import. When no release is imported, **Open Agent releases** opens that page. **Roll out** opens the rollout of a release. Refer to [Rollout with pilot devices](agent-plugins.md#rollout-with-pilot-devices).
+The release source on **Settings → Agent releases** imports the extension releases. Thus the page has no own import. When no release is imported, **Open Agent releases** opens that page. **Roll out…** opens the rollout of a release. Refer to [Rollout with pilot devices](agent-plugins.md#rollout-with-pilot-devices).
+
+**Delete…** deletes a release after a confirmation. The confirmation shows how many devices have this version, but not with sample devices. Devices that already have the version keep it. If you cannot delete a release, the menu entry shows the reason. Also with sample devices, the page shows and deletes the real releases, and only **Roll out…** is blocked. For the rules and a new import, refer to [Delete or replace a release](agent-plugins.md#delete-or-replace-a-release).
 
 ## States
 

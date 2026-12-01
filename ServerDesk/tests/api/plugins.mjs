@@ -3,7 +3,10 @@
 // the release choice and every refusal, removal, the plugin read with its one
 // open job, the rollout to pilot devices in one transaction, the cross-customer
 // gate, GET /api/plugins and dev builds (never the newest release or an install, a
-// rollout needs Import dev builds). Install, removal and rollout are routine
+// rollout needs Import dev builds). Deleting a plugin release (Owners only,
+// lib/server/agent/release-deletion.ts): the rules, the rows, the one audit row,
+// races with an install and a rollout on two real connections, and releases the
+// catalog refuses, with every form of their import row. Install, removal and rollout are routine
 // (lib/step-up.ts): they rely on the live MFA login session behind
 // mfaSessionFence, read no step-up proof and leave a supplied one unused. Real
 // routes and libraries (access, rbac, mfa, local-auth, v3) run against an
@@ -11,7 +14,7 @@
 import {HttpError} from '../support/http-error.mjs';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import {sourceDatabase,sourceLoader,sourceActor,insertRow} from '../support/source-database.mjs';
+import {createTrigger,dropTrigger,sourceDatabase,sourceLoader,sourceActor,insertRow} from '../support/source-database.mjs';
 import {sessionHeaders} from '../support/session-cookies.mjs';
 import {sql} from '../../runtime/database.mjs';
 import {hookDatabase} from '../support/hooked-database.mjs';
@@ -67,17 +70,19 @@ try{
  const endSession=b=>()=>d.exec(sql`DELETE FROM mfa_sessions WHERE token_hash=${sha(b.session)}`);
  const proofExists=async value=>await count(sql`SELECT count(*) AS n FROM mfa_management_proofs WHERE token_hash=${sha(value)}`)===1;
  const call=async(actor,b,method,payload)=>{current=actor;const response=method==='GET'?await api.GET(new Request(origin+'/api/plugins',{headers:sessionHeaders(b)})):await api.POST(new Request(origin+'/api/plugins',{method:'POST',headers:sessionHeaders(b,{'Content-Type':'application/json'}),body:JSON.stringify(payload)}));return {status:response.status,body:await response.json()};};
+ const snapshotVersion=row=>JSON.parse(row.snapshot).plugins[0].version;
  const plugin=(version,state='ready')=>({name:'dhcp',target:'dhcp',version,capabilities:['dhcp-read'],state,networkBlocked:true});
  async function device(name,{agentVersion='4.16.0',capabilities=['plugin-host'],plugins=[],lastSeen=Date.now(),customer}={}){
   const id=uuid();
   await insert('servers',{id,name,token_hash:'fixture-'+id,created_at:time,last_seen:lastSeen,management:0,snapshot:JSON.stringify({protocolVersion:3,agentVersion,mode:'ReadOnly',agentCapabilities:capabilities,plugins}),...(customer?{customer_id:customer}:{})});
   return id;
  }
- async function release(version,minAgentVersion,state='active',name='dhcp',target={role:'dhcp'}){
+ async function release(version,minAgentVersion,state='active',name='dhcp',target={role:'dhcp'},key=publisher.privateKey){
   const names=pluginReleaseFiles(name,version),exe=Buffer.from(`${name} ${version}`);
   const manifest=JSON.stringify({kind:'plugin',name,...target,version,minAgentVersion,protocolVersion:1,os:['Windows Server 2022'],arch:'x64',capabilities:['dhcp-read'],exe:{path:`/downloads/${names.exe}`,sha256:sha(exe),size:exe.length},changelog:{features:['Read'],fixes:[]},createdAt:'2026-11-01T00:00:00.000Z'});
   const id=uuid();
-  await insert('plugin_releases',{id,name,version,manifest,signature:crypto.sign('sha256',Buffer.from(manifest),publisher.privateKey).toString('base64'),sha256:sha(exe),size:exe.length,created_at:time,state});
+  await insert('plugin_releases',{id,name,version,manifest,signature:crypto.sign('sha256',Buffer.from(manifest),key).toString('base64'),sha256:sha(exe),size:exe.length,created_at:time,state});
+  await insert('plugin_release_files',{release_id:id,path:`/downloads/${names.exe}`,size:exe.length,sha256:sha(exe),chunks:'[]'});
   return {id,manifest};
  }
  const owner=await account('owner@plugins.test',['*']),manager=await account('manager@plugins.test',['plugins.manage','view']),reader=await account('reader@plugins.test',['dhcp.read','view']),viewerOnly=await account('viewer@plugins.test',['view']);
@@ -106,6 +111,7 @@ try{
   check([stored.target,stored.manifest===targeted.manifest],['veeam-agent',true],'the stored release keeps its exact signed bytes');
   const roleOnly=releases.verifiedPluginRelease(r100.manifest,(await d.one(sql`SELECT signature FROM plugin_releases WHERE id=${r100.id}`)).signature);
   check([roleOnly.target,roleOnly.role],['dhcp','dhcp'],'verifiedPluginRelease normalizes target from role and keeps role');
+  await d.exec(sql`DELETE FROM plugin_release_files WHERE release_id=${targeted.id}`);
   await d.exec(sql`DELETE FROM plugin_releases WHERE id=${targeted.id}`);
  }
 
@@ -270,6 +276,115 @@ try{
   await d.exec(sql`UPDATE agent_release_source SET dev_builds=false WHERE id=1`);
   await d.exec(sql`UPDATE plugin_releases SET state='disabled' WHERE id IN (SELECT value FROM jsonb_array_elements_text(${JSON.stringify([dev.id,needs.id])}::jsonb))`);
  }
+ // ---- Deleting a plugin release --------------------------------------------------------------
+ {
+  await d.exec(sql`DELETE FROM jobs`);await d.exec(sql`DELETE FROM audit`);await d.exec(sql`DELETE FROM plugin_release_files`);await d.exec(sql`DELETE FROM plugin_releases`);
+  const source=load('lib/server/agent/release-source.ts',imports),otherKey=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey;
+  const tables=async()=>JSON.stringify(await Promise.all(['plugin_releases','plugin_release_files','agent_release_imports','release_deletions','jobs','audit'].map(table=>d.query(sql`SELECT * FROM ${sql.ident(table)} ORDER BY 1,2`))));
+  const remove=async(releaseId,{actor=owner,b,extra={}}={})=>call(actor,b??await browser(actor,{proof:false}),'POST',{action:'delete',releaseId,confirm:true,...extra});
+  const refused=async(label,run,status,key)=>{const before=await tables(),result=await run();check([result.status,result.body.messageKey,await tables()===before],[status,key,true],label);};
+  const listed=async(actor=owner)=>(await call(actor,await browser(actor,{proof:false}),'GET')).body.releases;
+  const blocked=async()=>Object.fromEntries((await listed()).map(item=>[`${item.name} ${item.version}`,item.deleteBlocked]));
+  const importRow=(tag,status,{releaseId=null,reason=null,from='github'}={})=>insert('agent_release_imports',{tag,source:from,version:tag.split('-v').at(-1),status,reason,release_id:releaseId,attempted_at:time,kind:'plugin'});
+  const older=await release('1.0.0','4.16.0'),middle=await release('1.1.0','4.16.0','disabled'),newest=await release('1.2.0','4.16.0'),disabled=await release('1.3.0','4.16.0','disabled'),dev=await release('1.4.0-dev.abc1234','4.16.0'),bad=await release('9.0.0','4.16.0','active','dhcp',{role:'dhcp'},otherKey),dns=await release('1.0.0','4.16.0','active','dns');
+  check(await blocked(),{'dhcp 1.4.0-dev.abc1234':null,'dhcp 1.3.0':null,'dhcp 1.2.0':'latest','dhcp 1.1.0':null,'dhcp 1.0.0':null,'dns 1.0.0':'latest'},'the newest active verified release per name; no disabled, dev or unverified one');
+  check((await listed(manager)).some(item=>'deleteBlocked' in item),false,'plugins.manage alone gets no deleteBlocked');
+  await refused('plugins.manage is not enough',()=>remove(older.id,{actor:manager}),403,'apiError.policy.permissionMissing');
+  for(const extra of [{confirm:false},{confirm:'true'},{releaseId:'x'},{releaseId:undefined}])await refused('broken request '+JSON.stringify(extra),()=>remove(older.id,{extra}),400,'apiError.release.releaseAndConfirmRequired');
+  const agentId=uuid();await insert('agent_releases',{id:agentId,version:'4.0.0',manifest:'{}',signature:'x',sha256:'a'.repeat(64),size:1,created_at:time});
+  await refused('an unknown id',()=>remove(uuid()),404,'apiError.release.notFound');
+  await refused('an id of an agent release',()=>remove(agentId),404,'apiError.release.notFound');
+  for(const item of [newest,dns])await refused('the newest release of a name',()=>remove(item.id),409,'apiError.plugin.latestStays');
+  // Install, repair and rollout jobs, pending, scheduled and running; finished ones do not block.
+  const host=await device('SRV-DELETE',{plugins:[plugin('1.0.0')]});
+  const job=(state,releaseId,notBefore=0)=>insert('jobs',{id:uuid(),server_id:host,action:'plugin-install',target:'dhcp',parameters:JSON.stringify({name:'dhcp',releaseId}),state,not_before:notBefore,created_at:time,actor:owner.id,actor_email:owner.label,actor_principal:owner.principal});
+  for(const [state,notBefore] of [['pending',0],['pending',Date.now()+86400000],['running',0]]){
+   await job(state,older.id,notBefore);
+   check((await blocked())['dhcp 1.0.0'],'inUse',`${state} ${notBefore}`);
+   await refused(`an open job (${state} ${notBefore})`,()=>remove(older.id),409,'apiError.plugin.releaseInUse');
+   await d.exec(sql`DELETE FROM jobs`);
+  }
+  await job('pending',newest.id);check((await blocked())['dhcp 1.2.0'],'latest','latest before inUse');await d.exec(sql`DELETE FROM jobs`);
+  // A rollout to two pilots: one open job is enough.
+  const pilots=[await device('SRV-D1',{plugins:[plugin('1.0.0')]}),await device('SRV-D2',{plugins:[plugin('1.0.0')]})];
+  await d.exec(sql`UPDATE agent_release_source SET dev_builds=true WHERE id=1`);
+  const rollout=(releaseId,actor=owner)=>browser(actor,{proof:false}).then(b=>call(actor,b,'POST',{action:'deploy',releaseId,serverIds:pilots,confirm:true}));
+  check((await rollout(dev.id)).status,200,'a rollout of the dev build');
+  await d.exec(sql`UPDATE jobs SET state='succeeded' WHERE server_id=${pilots[0]}`);
+  await refused('one open pilot job',()=>remove(dev.id),409,'apiError.plugin.releaseInUse');
+  await d.exec(sql`UPDATE jobs SET state='failed'`);
+  // A session or right that ends before the commit, and a failed audit row: nothing changes.
+  {
+   const b=await browser(owner,{proof:false}),hook=facade.hooks.batch;
+   const before=await tables();facade.hooks.transaction=async()=>{facade.hooks.transaction=null;await endSession(b)();};
+   const ended=await remove(older.id,{b});
+   check([ended.body.code,await tables()===before],['SESSION_EXPIRED',true],`the MFA session ends before the commit (${ended.body.error})`);
+   const other=await account('second-owner@plugins.test',['*']);
+   facade.hooks.transaction=async()=>{facade.hooks.transaction=null;await d.exec(sql`DELETE FROM role_assignments WHERE principal_id=${other.id}`);};
+   const demoted=await remove(older.id,{actor:other});
+   check([demoted.status,demoted.body.messageKey,await tables()===before,facade.hooks.batch===hook],[403,'apiError.policy.permissionMissing',true,true],'the Owner right ends before the commit');
+   await createTrigger(d,'plugin_delete_audit_fails','audit','BEFORE INSERT');
+   check([(await remove(older.id)).status,await tables()===before],[500,true],'a failed audit row rolls back the whole delete');
+   await dropTrigger(d,'plugin_delete_audit_fails');
+  }
+  // The delete: rows, record and one audit row; the same path of another release stays.
+  await d.exec(sql`DELETE FROM audit`);
+  await importRow('plugin-dhcp-v1.0.0','failed',{reason:'versionConflict'});await importRow('plugin-dhcp-v1.2.0','imported',{releaseId:newest.id});
+  const logged=logs.length,deleted=await remove(older.id);
+  check([deleted.status,deleted.body],[200,{ok:true}],'the delete of an active older release');
+  check([await d.query(sql`SELECT id FROM plugin_releases WHERE id=${older.id}`),await d.query(sql`SELECT path FROM plugin_release_files WHERE release_id=${older.id}`),(await d.query(sql`SELECT tag FROM agent_release_imports`)).map(row=>row.tag)],[[],[],['plugin-dhcp-v1.2.0']],'its release, file and import rows go');
+  check(await d.query(sql`SELECT tag,kind,version,deleted_by,reimport_requested_at FROM release_deletions`),[{tag:'plugin-dhcp-v1.0.0',kind:'plugin',version:'1.0.0',deleted_by:owner.id,reimport_requested_at:null}],'the deletion record');
+  check([await d.query(sql`SELECT actor,action,target,scope,server_id FROM audit`),logs.length],[[{actor:owner.label,action:'Plugin release deleted',target:'dhcp 1.0.0',scope:'portal',server_id:null}],logged],'one audit row and no log() row');
+  check(snapshotVersion(await d.one(sql`SELECT snapshot FROM servers WHERE id=${host}`)),'1.0.0','the device keeps its version');
+  check((await source.importedReleaseDownload('/downloads/'+pluginReleaseFiles('dhcp','1.0.0').exe)),null,'its path is not served any more');
+  await refused('a repeated delete',()=>remove(older.id),404,'apiError.release.notFound');
+  for(const [label,item] of [['a disabled release',disabled],['another disabled release',middle],['a dev build',dev],['a release that does not verify',bad]])check((await remove(item.id)).status,200,label);
+  check((await listed()).map(item=>`${item.name} ${item.version}`),['dhcp 1.2.0','dns 1.0.0'],'only the newest ones are left');
+
+  // ---- Races on two real connections --------------------------------------------------------
+  const inside=(pattern,hook)=>{let done=false,result;facade.hooks.after=async(text,inTransaction)=>{if(done||!inTransaction||!pattern.test(text))return;done=true;result=await hook();};return ()=>{facade.hooks.after=null;return result;};};
+  const open=async()=>(await d.query(sql`SELECT parameters FROM jobs WHERE state IN ('pending','running')`)).map(row=>JSON.parse(row.parameters).releaseId);
+  const stored=async id=>(await d.query(sql`SELECT id FROM plugin_releases WHERE id=${id}`)).length;
+  // An install takes 1.5.0 while the agent is too old for 1.6.0, so 1.5.0 is not the newest release.
+  const installable=await release('1.5.0','4.16.0');await release('1.6.0','9.0.0');
+  const target=await device('SRV-RACE',{plugins:[plugin('1.2.0')]}),repairing=await device('SRV-RACE-REPAIR',{plugins:[plugin('1.5.0','damaged')]});
+  const install=async serverId=>call(owner,await browser(owner,{proof:false}),'POST',{action:'install',serverId,plugin:'dhcp',confirm:true});
+  const roll=async()=>call(owner,await browser(owner,{proof:false}),'POST',{action:'deploy',releaseId:installable.id,serverIds:[target],confirm:true});
+  for(const [label,start] of [['install',()=>install(target)],['repair',()=>install(repairing)],['rollout',roll]]){
+   const second=inside(/^SELECT id FROM jobs WHERE action=/,start),first=await remove(installable.id),other=second();
+   check([other.status,first.status,first.body.messageKey,await open(),await stored(installable.id)],[200,409,'apiError.plugin.releaseInUse',[installable.id],1],`${label} commits during the delete: the delete answers in use`);
+   await d.exec(sql`DELETE FROM jobs`);
+  }
+  for(const [label,start,key] of [['install',()=>install(target),'apiError.console.queueChanged'],['rollout',roll,'apiError.plugin.rolloutChanged']]){
+   const second=inside(/^INSERT INTO jobs/,()=>remove(installable.id)),first=await start(),other=second();
+   check([other.status,first.body.messageKey,await open(),await stored(installable.id)],[200,key,[],0],`the delete commits during the ${label}: the ${label} answers its changed error`);
+   // The same release again for the next case.
+   installable.id=(await release('1.5.0','4.16.0')).id;
+  }
+
+  // ---- A release the catalog refuses: listed once, whatever its import row says ---------------
+  await d.exec(sql`DELETE FROM agent_release_imports`);await d.exec(sql`DELETE FROM release_deletions`);
+  const tag='plugin-dhcp-v7.0.0';
+  for(const [label,status,options,from] of [['a folder import','imported',{from:'folder'},'folder'],['a GitHub import','imported',{},'github'],['present','present',{},null],['a failure without an id','failed',{reason:'versionConflict',releaseId:null},null],['no import row',null,{},null]]){
+   const hidden=await release('7.0.0','4.16.0','active','dhcp',{role:'dhcp'},otherKey);
+   if(status)await importRow(tag,status,{releaseId:hidden.id,...options});
+   let view=await source.releaseSourceView();
+   check(view.imports.filter(item=>item.tag===tag),[{tag,kind:'plugin',version:'7.0.0',releaseId:hidden.id,source:from,importedAt:time,verified:false,deleteBlocked:null}],`${label}: listed once, not verified, with its source`);
+   check([(await listed()).some(item=>item.id===hidden.id),view.failures.filter(item=>item.tag===tag).length],[false,status==='failed'?1:0],`${label}: not in the catalog`);
+   await job('running',hidden.id);
+   check([(await source.releaseSourceView()).imports.find(item=>item.releaseId===hidden.id).deleteBlocked,(await remove(hidden.id)).body.messageKey],['inUse','apiError.plugin.releaseInUse'],`${label}: an open job blocks`);
+   await d.exec(sql`UPDATE jobs SET state='succeeded'`);
+   check((await remove(hidden.id)).status,200,`${label}: deleted`);
+   view=await source.releaseSourceView();
+   check([view.imports.some(item=>item.tag===tag),view.failures,view.deleted.map(item=>item.tag)],[false,[],[tag]],`${label}: the release and the failed row of its tag are gone`);
+  }
+  const renamed=await release('7.1.0','4.16.0'),broken=await release('7.2.0','4.16.0');
+  await d.exec(sql`UPDATE plugin_releases SET version='7.1.1' WHERE id=${renamed.id}`);await d.exec(sql`UPDATE plugin_releases SET manifest='null' WHERE id=${broken.id}`);
+  const states=Object.fromEntries((await source.releaseSourceView()).imports.filter(item=>item.kind==='plugin').map(item=>[item.tag,item.verified]));
+  check([states['plugin-dhcp-v7.1.1'],states['plugin-dhcp-v7.2.0'],states['plugin-dhcp-v1.2.0']],[false,false,true],'another version than the manifest and a broken manifest do not verify; the others stay');
+  for(const item of [renamed,broken])check((await remove(item.id)).status,200,'deleted');
+  await d.exec(sql`DELETE FROM jobs`);await d.exec(sql`UPDATE agent_release_source SET dev_builds=false WHERE id=1`);
+ }
  // The route keeps its own action list: anything else answers unknownAction.
  for(const action of ['upgrade','job-x',undefined,42]){
   const b=await browser(owner,{proof:false}),result=await call(owner,b,'POST',{action,serverId:uuid(),plugin:'dhcp',confirm:true});
@@ -281,5 +396,5 @@ try{
  check(labels('en'),['Install extension','Remove extension','Read DHCP server','Read DNS server','Extension job'],'the English job labels');
  check(labels('de').every(label=>typeof label==='string'&&label.length>0&&!label.startsWith('jobs.kind.')),true,'the German job labels exist');
  check(pluginJobLabelKey('agent-update','x'),undefined,'other actions keep their labels');
- console.log(`PASS plugins (${checks} checks): job requirements and labels, install release choice and refusals, removal, the plugin read with one open job, the rollout in one transaction on the MFA session fence without a step-up proof, the cross-customer gate, the action list and GET /api/plugins.`);
+ console.log(`PASS plugins (${checks} checks): job requirements and labels, install release choice and refusals, removal, the plugin read with one open job, the rollout in one transaction on the MFA session fence without a step-up proof, the cross-customer gate, the delete of a release with its rules, races and refused releases, the action list and GET /api/plugins.`);
 }finally{await d.close();}

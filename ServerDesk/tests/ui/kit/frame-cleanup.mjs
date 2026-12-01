@@ -355,7 +355,10 @@ for(const [key,[english,german]] of Object.entries(added)){assert.deepEqual([en[
 const bitte=/(?:^|[\s„(])[Bb]itte\b/;
 const bare=/(?:^|\s)(?:versuchen|aktualisieren|aktivieren|deaktivieren|abfragen|prüfen|laden|angeben|auswählen|eingeben|wählen|starten|öffnen|verwenden|installieren|einrichten|entfernen|bestätigen|anmelden|hinzufügen|kontaktieren|speichern|wiederholen|beheben|erstellen|löschen|warten|einschalten|ausschalten|ändern|zuweisen|freigeben|nutzen|neustarten|ergänzen|korrigieren|setzen|eintragen|anpassen|hochladen|herunterladen|ausführen|verbinden|beenden|schließen|trennen|abschließen)\.$/;
 const subject=/(?:^|\s)(?:ich|du|dich|dir|wir|ihr|sie|Sie|es|er|man|kann|können|kannst|konnte|konnten|ließ|ließen|lässt|musst|muss|müssen|wird|werden|ist|sind|darf|dürfen|soll|sollen|zu|um|wenn|bevor|nachdem|damit|dass|ob|weil|sobald|solange)(?=[\s,.]|$)/;
-const notDuForm=value=>value!=='Erneut versuchen'&&(bitte.test(value)||value.split(/(?<=[.!?])\s+/).some(sentence=>bare.test(sentence)&&!subject.test(sentence.replace(bare,''))));
+// A statement about the jobs, not an instruction: its subject is a noun (Aufträge), which the subject list does not know.
+// Only this exact sentence is exempt; the other sentences of its messages are checked.
+const statements=new Set(['Aufträge, die dieses Release installieren, laufen oder warten.']);
+const notDuForm=value=>value!=='Erneut versuchen'&&(bitte.test(value)||value.split(/(?<=[.!?])\s+/).some(sentence=>!statements.has(sentence)&&bare.test(sentence)&&!subject.test(sentence.replace(bare,''))));
 const offending=[];
 for(const [name,messages] of [['de.ts',de],['de-server.ts',deServer]])for(const [key,message] of Object.entries(messages)){
  if(/Keywords$/.test(key))continue;
@@ -364,7 +367,7 @@ for(const [name,messages] of [['de.ts',de],['de-server.ts',deServer]])for(const 
 }
 assert.deepEqual(offending,[],'German copy uses the Du-Form');checks++;
 // The rule itself.
-for(const sample of ['Bitte erneut laden.','Inventar erneut abfragen.','Name, Format und Konfiguration prüfen.','Fehler. Agentprotokoll prüfen. {detail}'])assert.ok(notDuForm(sample),sample);
+for(const sample of ['Bitte erneut laden.','Inventar erneut abfragen.','Name, Format und Konfiguration prüfen.','Fehler. Agentprotokoll prüfen. {detail}','Aufträge, die dieses Release installieren, laufen oder warten. Auf das Ende warten.'])assert.ok(notDuForm(sample),sample);
 for(const sample of ['Prüfe das Inventar.','Die Liste konnte nicht geladen werden.','Erneut versuchen','Du kannst sie erneut starten.','Remote Desktop einschalten?'])assert.ok(!notDuForm(sample),sample);
 checks+=2;
 // One retry label: common.retry on every load-error retry of the views; the duplicates are gone.

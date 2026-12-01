@@ -5,7 +5,8 @@
 // agent and per plugin name import through the same checks, and a dev tag without the pre-release flag or a
 // pre-release without a dev tag never imports; the list reads up to 3 pages of 100 and follows only a next link
 // on api.github.com, so a release behind 100 dev pre-releases still imports; the release of a base imports after
-// a dev build of that base without a conflict.
+// a dev build of that base without a conflict; a deleted dev build is skipped, imported again on request outside the
+// newest three, and its request is cleared without a download or a failed row when Import dev builds is off.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -158,4 +159,44 @@ test('the release of a base imports after a dev build of that base without a ver
   assert.deepEqual(await agents(), ['4.21.5', '4.21.5-dev.abc1234']);
   assert.deepEqual(await plugins(), ['dns 1.0.4', 'dns 1.0.4-dev.abc1234']);
   assert.ok((await imports()).every(([, status]) => status !== 'failed'), 'no versionConflict or pathConflict');
+}));
+
+test('a deleted dev build is skipped and imported again on request outside the newest three; with dev builds off its request is cleared without a download or a failed row', () => fixture(async ({ database, check, devBuilds, imports, agents, plugins }) => {
+  await devBuilds(true);
+  const devs = ['1', '2', '3', '4'].map(day => ({ release: agentRelease(`4.21.5-dev.${day.repeat(7)}`), at: `2026-11-2${day}T00:00:00Z` })), [oldest] = devs;
+  const pluginDev = pluginRelease('dns', '1.0.4-dev.abc1234'), all = [...devs.map(item => item.release), pluginDev];
+  const list = [...devs.map(({ release, at }) => listed(release, { publishedAt: at })), listed(pluginDev)];
+  const record = (tag, kind, version, requested) => database.exec(sql`INSERT INTO release_deletions(tag,kind,version,deleted_at,deleted_by,reimport_requested_at) VALUES(${tag},${kind},${version},1,'owner',${requested})
+    ON CONFLICT (tag) DO UPDATE SET reimport_requested_at=excluded.reimport_requested_at`);
+  const requests = async () => (await database.query(sql`SELECT tag,reimport_requested_at IS NOT NULL AS requested FROM release_deletions ORDER BY tag`)).map(row => [row.tag, row.requested]);
+  await record(oldest.release.tag, 'agent', oldest.release.version, null);
+  await record(pluginDev.tag, 'plugin', pluginDev.version, null);
+  let gh = github({ pages: [list], releases: all });
+  assert.equal((await check(gh)).imported, 3, 'the three newest agent builds; the deleted plugin build is skipped');
+  assert.deepEqual([(await agents()).length, await plugins()], [3, []]);
+  // Off: the requests are cleared at the start, also when the list cannot be read.
+  for (const pages of [[list], null]) {
+    await record(oldest.release.tag, 'agent', oldest.release.version, 1);
+    await record(pluginDev.tag, 'plugin', pluginDev.version, 1);
+    await devBuilds(false);
+    const before = await imports();
+    gh = pages ? github({ pages, releases: all }) : { fetch: async () => { throw new TypeError('offline'); }, assetCalls: () => [] };
+    const result = await check(gh);
+    assert.deepEqual([result.imported, result.failed, gh.assetCalls()], [0, 0, []], 'no download, no failure');
+    assert.deepEqual([await requests(), await imports()], [[[oldest.release.tag, false], [pluginDev.tag, false]], before], 'the records stay, without a request or a failed row');
+  }
+  // On again: a new request imports both, the agent build from outside the three newest.
+  await devBuilds(true);
+  await record(oldest.release.tag, 'agent', oldest.release.version, 1);
+  await record(pluginDev.tag, 'plugin', pluginDev.version, 1);
+  gh = github({ pages: [list], releases: all });
+  assert.equal((await check(gh)).imported, 2);
+  assert.deepEqual([(await agents()).length, await plugins(), await requests()], [4, ['dns 1.0.4-dev.abc1234'], []]);
+  // A dev tag that lost its pre-release flag is no eligible release.
+  await database.exec(sql`DELETE FROM plugin_release_files`);
+  await database.exec(sql`DELETE FROM plugin_releases`);
+  await record(pluginDev.tag, 'plugin', pluginDev.version, 1);
+  gh = github({ pages: [[listed(pluginDev, { prerelease: false })]], releases: all });
+  assert.equal((await check(gh)).failed, 1);
+  assert.deepEqual([(await imports()).find(([tag]) => tag === pluginDev.tag), await requests()], [[pluginDev.tag, 'failed', 'releaseMissing'], [[pluginDev.tag, false]]]);
 }));

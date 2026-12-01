@@ -44,7 +44,12 @@ import { portalVersion } from './usage-report.mjs';
  * agent_releases: the release row and its file rows commit in one transaction.
  * A fresh installation (no check started yet) checks once by itself at the
  * first scheduler tick. After the imports each check deletes the stored chunks
- * that no release which is not deleted references (cleanupReleaseChunks).
+ * that no file row references any more (cleanupReleaseChunks).
+ * A deleted release (lib/server/agent/release-deletion.ts) leaves one record in
+ * release_deletions. Every check skips its tag before any download, until an
+ * Owner asks for it (reimport_requested_at, Import again); the next check then
+ * imports it, also outside the newest three. A folder import is always
+ * deliberate. A successful import removes the record in its transaction.
  *
  * The repository is public: every request goes out without sign-in, so
  * GitHub allows about 60 requests per hour for each IP address (up to three
@@ -67,9 +72,9 @@ export const releaseImportLimits = Object.freeze({
 export const pluginImportLimits = Object.freeze({ record: 16 * 1024, manifest: 8192, signature: 256, exe: 104857600 });
 /** Every failure reason; serverMessage.releaseImport.<reason> is its text. */
 export const releaseImportFailures = Object.freeze(['unreachable', 'timeout', 'rateLimited', 'notFound', 'invalidResponse',
-  'assetsMissing', 'pluginAssetsMissing', 'tooLarge', 'signatureInvalid', 'manifestInvalid', 'hashMismatch', 'versionConflict', 'pathConflict', 'storageFailed']);
+  'assetsMissing', 'pluginAssetsMissing', 'tooLarge', 'signatureInvalid', 'manifestInvalid', 'hashMismatch', 'versionConflict', 'pathConflict', 'releaseMissing', 'storageFailed']);
 /** The daily check skips a failed release with one of these reasons until its assets change. */
-export const permanentReleaseFailures = new Set(['assetsMissing', 'pluginAssetsMissing', 'tooLarge', 'signatureInvalid', 'manifestInvalid', 'hashMismatch', 'versionConflict', 'pathConflict']);
+export const permanentReleaseFailures = new Set(['assetsMissing', 'pluginAssetsMissing', 'tooLarge', 'signatureInvalid', 'manifestInvalid', 'hashMismatch', 'versionConflict', 'pathConflict', 'releaseMissing']);
 export const releaseImportErrorKey = reason => `serverMessage.releaseImport.${reason}`;
 export { pluginImportAuditActions, releaseImportAuditActions };
 /** The object storage prefix of the chunks. */
@@ -97,8 +102,9 @@ export const releaseImportReasonText = Object.freeze({
   signatureInvalid: 'The signature does not match the publisher key of this portal. The release was not imported.',
   manifestInvalid: 'The signed manifest is not valid for this portal.',
   hashMismatch: 'A downloaded file does not match its SHA-256 in the signed manifest.',
-  versionConflict: 'The catalog already has a different release with this version.',
+  versionConflict: 'A different release with this version is already imported. Delete it in Settings → Agent releases, then import this version again.',
   pathConflict: 'Another file is already served under one of the paths of this release.',
+  releaseMissing: 'This release was not found on GitHub. Import it from a release folder with selfhost.mjs import-release.',
   storageFailed: 'The files could not be saved in the file storage. Check the storage and try again.',
 });
 
@@ -111,6 +117,10 @@ const devVersionGroup = `(${baseVersionSource}${devSuffixSource})`;
 const devTagPattern = new RegExp(`^agent-v${devVersionGroup}$`);
 const devPluginTagPattern = new RegExp(`^plugin-([a-z][a-z0-9-]{1,31})-v${devVersionGroup}$`);
 const apiHost = 'api.github.com';
+/** Whether a tag names a dev build (agent-vX.Y.Z-dev.<sha7> or plugin-<name>-vX.Y.Z-dev.<sha7>). */
+export const isDevReleaseTag = tag => devTagPattern.test(tag) || devPluginTagPattern.test(tag);
+/** Whether a value is the tag of a release or a dev build that a check can import. */
+export const isReleaseTag = tag => typeof tag === 'string' && tag.length <= 128 && (tagPattern.test(tag) || pluginTagPattern.test(tag) || isDevReleaseTag(tag));
 
 /** A failure of one release or of the whole check, with its reason key. */
 export class ReleaseImportFailure extends Error {
@@ -121,6 +131,8 @@ export class ReleaseImportFailure extends Error {
   }
 }
 class LeaseLost extends Error {}
+/** An Owner deleted the release during the check: the check writes nothing for its tag. */
+class ReleaseDeleted extends Error {}
 const fail = reason => new ReleaseImportFailure(reason);
 const timeoutError = error => error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -247,10 +259,12 @@ const assetsOf = item => Array.isArray(item.assets) ? item.assets : [];
  * with a tag agent-vX.Y.Z, the 3 highest versions, then the releases with a tag
  * plugin-<name>-vX.Y.Z, the 3 highest versions of each plugin name. With
  * `devBuilds` also the published pre-releases with a dev tag: the 3 newest by
- * published_at for the agent and for each plugin name. A list that cannot be
- * read fails the whole check.
+ * published_at for the agent and for each plugin name. Then every tag in
+ * `requested` that is not among them (Import again), by the same rules;
+ * `missing` are the requested tags that are no eligible release in the list. A
+ * list that cannot be read fails the whole check.
  */
-async function listCandidates(fetcher, { devBuilds = false } = {}) {
+async function listCandidates(fetcher, { devBuilds = false, requested = [] } = {}) {
   const list = await listReleases(fetcher);
   const visible = list.filter(item => item && typeof item === 'object' && item.draft === false && typeof item.tag_name === 'string');
   const published = visible.filter(item => item.prerelease === false);
@@ -258,28 +272,36 @@ async function listCandidates(fetcher, { devBuilds = false } = {}) {
     .filter(item => tagPattern.test(item.tag_name))
     .map(item => ({ kind: 'agent', tag: item.tag_name, version: tagPattern.exec(item.tag_name)[1], assets: Array.isArray(item.assets) ? item.assets : [] }))
     .sort((a, b) => compareVersions(b.version, a.version))
-    .filter((item, index, all) => all.findIndex(other => other.version === item.version) === index)
-    .slice(0, releaseImportLimits.considered);
+    .filter((item, index, all) => all.findIndex(other => other.version === item.version) === index);
   const plugins = published
     .filter(item => pluginTagPattern.test(item.tag_name))
     .map(item => { const [, name, version] = pluginTagPattern.exec(item.tag_name); return { kind: 'plugin', tag: item.tag_name, name, version, assets: Array.isArray(item.assets) ? item.assets : [] }; })
     .sort((a, b) => a.name.localeCompare(b.name) || compareVersions(b.version, a.version))
-    .filter((item, index, all) => all.findIndex(other => other.name === item.name && other.version === item.version) === index)
-    .filter((item, _index, all) => all.filter(other => other.name === item.name && compareVersions(other.version, item.version) > 0).length < releaseImportLimits.considered);
-  if (!devBuilds) return [...agents, ...plugins];
+    .filter((item, index, all) => all.findIndex(other => other.name === item.name && other.version === item.version) === index);
+  const newest = agents.slice(0, releaseImportLimits.considered);
+  const newestPlugins = plugins.filter((item, _index, all) => all.filter(other => other.name === item.name && compareVersions(other.version, item.version) > 0).length < releaseImportLimits.considered);
+  if (!devBuilds) return withRequested([...newest, ...newestPlugins], [...agents, ...plugins], requested);
   // Dev pre-releases: only with the pre-release flag and a dev tag, the newest first by publication.
   const prereleases = visible.filter(item => item.prerelease === true).sort((a, b) => publishedAt(b) - publishedAt(a));
   const devAgents = prereleases
     .filter(item => devTagPattern.test(item.tag_name))
     .map(item => ({ kind: 'agent', tag: item.tag_name, version: devTagPattern.exec(item.tag_name)[1], assets: assetsOf(item) }))
-    .filter((item, index, all) => all.findIndex(other => other.version === item.version) === index)
-    .slice(0, releaseImportLimits.considered);
+    .filter((item, index, all) => all.findIndex(other => other.version === item.version) === index);
   const devPlugins = prereleases
     .filter(item => devPluginTagPattern.test(item.tag_name))
     .map(item => { const [, name, version] = devPluginTagPattern.exec(item.tag_name); return { kind: 'plugin', tag: item.tag_name, name, version, assets: assetsOf(item) }; })
-    .filter((item, index, all) => all.findIndex(other => other.name === item.name && other.version === item.version) === index)
-    .filter((item, index, all) => all.slice(0, index).filter(other => other.name === item.name).length < releaseImportLimits.considered);
-  return [...agents, ...devAgents, ...plugins, ...devPlugins];
+    .filter((item, index, all) => all.findIndex(other => other.name === item.name && other.version === item.version) === index);
+  const newestDevPlugins = devPlugins.filter((item, index, all) => all.slice(0, index).filter(other => other.name === item.name).length < releaseImportLimits.considered);
+  return withRequested([...newest, ...devAgents.slice(0, releaseImportLimits.considered), ...newestPlugins, ...newestDevPlugins], [...agents, ...devAgents, ...plugins, ...devPlugins], requested);
+}
+
+/** The selection plus the requested tags of the eligible releases; no tag twice. `missing`: requested but not eligible. */
+function withRequested(selection, eligible, requested) {
+  const extra = requested.filter(tag => !selection.some(item => item.tag === tag));
+  return {
+    candidates: [...selection, ...eligible.filter(item => extra.includes(item.tag))],
+    missing: extra.filter(tag => !eligible.some(item => item.tag === tag)),
+  };
 }
 
 /**
@@ -401,28 +423,61 @@ const writeImportRow = (handle, row) => handle.exec(sql`INSERT INTO agent_releas
   ON CONFLICT (tag) DO UPDATE SET source=excluded.source,version=excluded.version,status=excluded.status,reason=excluded.reason,release_id=excluded.release_id,fingerprint=excluded.fingerprint,attempted_at=excluded.attempted_at,kind=excluded.kind`);
 
 /**
- * The import row of a check outside the release transaction (present, failed).
- * Under a lease (`holder` set) it commits only while the lease still holds:
- * a check that lost its lease writes no row. A folder import (no holder)
- * writes it directly.
+ * The guard of every write for one tag, in the transaction of the write. In a
+ * check (`holder` set) the lease must still hold, so a check that lost its
+ * lease writes no row, and the tag must not have a deletion record without an
+ * import request: a release deleted during the check stays deleted
+ * (ReleaseDeleted). A folder import (no holder) is deliberate, so no record
+ * stops it.
  */
-async function writeHeldImportRow(database, holder, row) {
-  if (!holder) return writeImportRow(database, row);
-  await database.transaction(async tx => {
-    await assertLease(tx, holder);
-    await writeImportRow(tx, row);
+async function assertWritable(tx, holder, tag) {
+  if (!holder) return;
+  await assertLease(tx, holder);
+  if (await tx.one(sql`SELECT tag FROM release_deletions WHERE tag=${tag} AND reimport_requested_at IS NULL`)) throw new ReleaseDeleted();
+}
+
+/** The release is imported: its deletion record goes, and with it an import request. */
+const clearDeletion = (tx, tag) => tx.exec(sql`DELETE FROM release_deletions WHERE tag=${tag}`);
+
+/**
+ * The failed import row; the deletion record stays. In a check a permanent
+ * reason also clears the import request of the tag; after any other reason the
+ * request stays for the next check. releaseMissing answers an import request:
+ * when a folder import met the request during the check, it returns false
+ * without a write, so the row of that import stays.
+ */
+async function writeFailure(database, holder, row) {
+  return database.transaction(async tx => {
+    await assertWritable(tx, holder, row.tag);
+    if (row.reason === 'releaseMissing' && !await tx.one(sql`SELECT tag FROM release_deletions WHERE tag=${row.tag} AND reimport_requested_at IS NOT NULL`)) return false;
+    await writeImportRow(tx, { ...row, status: 'failed' });
+    if (holder && permanentReleaseFailures.has(row.reason)) await tx.exec(sql`UPDATE release_deletions SET reimport_requested_at=NULL WHERE tag=${row.tag}`);
+    return true;
+  });
+}
+
+/**
+ * The import row of a release that is already stored. Returns false without a
+ * write when the release was deleted after its record was checked.
+ */
+async function writePresent(database, holder, row) {
+  return database.transaction(async tx => {
+    await assertWritable(tx, holder, row.tag);
+    if (!await tx.one(row.kind === 'plugin' ? sql`SELECT id FROM plugin_releases WHERE id=${row.releaseId}` : sql`SELECT id FROM agent_releases WHERE id=${row.releaseId}`)) return false;
+    await writeImportRow(tx, { ...row, status: 'present' });
+    await clearDeletion(tx, row.tag);
+    return true;
   });
 }
 
 /**
  * pathConflict when a path of `entries` is already served with other bytes:
- * a file of another agent release that is not deleted, or a file of another
- * plugin release.
+ * a file of another agent release or of another plugin release.
  */
 async function assertPathsFree(database, entries, { agentRelease = null, pluginRelease = null } = {}) {
   const paths = JSON.stringify(entries.map(entry => entry.path));
   const served = await database.query(sql`SELECT f.path,f.size,f.sha256 FROM agent_release_files f WHERE f.path IN (SELECT value FROM jsonb_array_elements_text(${paths}::jsonb))
-    AND f.release_id IS DISTINCT FROM ${agentRelease} AND NOT EXISTS (SELECT 1 FROM agent_release_states s WHERE s.release_id=f.release_id AND s.state='deleted')
+    AND f.release_id IS DISTINCT FROM ${agentRelease}
     UNION ALL SELECT p.path,p.size,p.sha256 FROM plugin_release_files p WHERE p.path IN (SELECT value FROM jsonb_array_elements_text(${paths}::jsonb)) AND p.release_id IS DISTINCT FROM ${pluginRelease}`);
   if (served.some(row => entries.some(entry => entry.path === row.path && (Number(row.size) !== entry.size || row.sha256 !== entry.sha256)))) throw fail('pathConflict');
 }
@@ -446,7 +501,7 @@ async function checkRecord(database, { version, recordBytes, manifestBytes, sign
   const sameId = known.filter(item => item.id === record.id);
   if (sameId.some(item => item.manifest === record.manifest)) return { record, manifest, present: true };
   if (sameId.length || known.some(item => item.version === record.version)) throw fail('versionConflict');
-  // Paths: a file of another stored release that is not deleted, with other content, is a conflict.
+  // Paths: a file of another stored release with other content is a conflict.
   await assertPathsFree(database, releaseFileEntries(manifest), { agentRelease: record.id });
   return { record, manifest, present: false };
 }
@@ -478,26 +533,29 @@ async function checkPluginRecord(database, { name, version, recordBytes, manifes
 /**
  * Imports one plugin release whose three small files are read: the checks, the
  * download of the EXE into chunks, then one transaction with the release row,
- * the file rows, the import row (kind plugin) and the audit row.
+ * the file rows, the import row (kind plugin) and the audit row; it also
+ * removes the deletion record of the tag.
  * @returns {Promise<{status: 'imported'|'present', releaseId: string}>}
  */
 async function importPluginOne(database, input) {
   const { source, tag, version, fingerprint, open, storage, clock, holder } = input;
   const { record, manifest, present } = await checkPluginRecord(database, input);
   if (present) {
-    await writeHeldImportRow(database, holder, { tag, source, version, status: 'present', releaseId: record.id, fingerprint, attemptedAt: clock(), kind: 'plugin' });
-    return { status: 'present', releaseId: record.id };
+    if (await writePresent(database, holder, { tag, source, version, releaseId: record.id, fingerprint, attemptedAt: clock(), kind: 'plugin' })) return { status: 'present', releaseId: record.id };
+    // Deleted after the check of its record: the import starts again.
+    return importPluginOne(database, input);
   }
   const chunks = await storeChunks(await open('exe'), manifest.exe, storage, clock), time = clock();
   const rows = [{ path: manifest.exe.path, size: manifest.exe.size, sha256: manifest.exe.sha256, chunks },
     ...(manifest.exe.parts ?? []).map((part, index) => ({ path: part.path, size: part.size, sha256: part.sha256, chunks: [chunks[index]] }))];
   await database.transaction(async tx => {
-    if (holder) await assertLease(tx, holder);
+    await assertWritable(tx, holder, tag);
     // Another import of the same id or name and version may have committed meanwhile.
     if (await tx.one(sql`SELECT id FROM plugin_releases WHERE id=${record.id} OR (name=${record.name} AND version=${record.version}) LIMIT 1`)) throw fail('versionConflict');
     await tx.exec(sql`INSERT INTO plugin_releases (id,name,version,manifest,signature,sha256,size,created_at) VALUES (${record.id},${record.name},${record.version},${record.manifest},${record.signature},${record.sha256},${record.size},${time})`);
     for (const row of rows) await tx.exec(sql`INSERT INTO plugin_release_files (release_id,path,size,sha256,chunks) VALUES (${record.id},${row.path},${row.size},${row.sha256},${JSON.stringify(row.chunks)})`);
     await writeImportRow(tx, { tag, source, version, status: 'imported', releaseId: record.id, fingerprint, attemptedAt: time, kind: 'plugin' });
+    await clearDeletion(tx, tag);
     await tx.exec(sql`INSERT INTO audit (at,actor,action,target,server_id,scope,customer_id) VALUES(${time},'System',${pluginImportAuditActions[source]},${`${record.name} ${record.version}`},NULL,'portal',NULL)`);
   });
   return { status: 'imported', releaseId: record.id };
@@ -506,26 +564,29 @@ async function importPluginOne(database, input) {
 /**
  * Imports one release whose three small files are read: the checks, the
  * download of the ZIP and the EXE into chunks, then one transaction with the
- * release row, the file rows, the import row and the audit row.
+ * release row, the file rows, the import row and the audit row; it also
+ * removes the deletion record of the tag.
  * @returns {Promise<{status: 'imported'|'present', releaseId: string}>}
  */
 async function importOne(database, input) {
   const { source, tag, version, fingerprint, open, storage, clock, holder } = input;
   const { record, manifest, present } = await checkRecord(database, input);
   if (present) {
-    await writeHeldImportRow(database, holder, { tag, source, version, status: 'present', releaseId: record.id, fingerprint, attemptedAt: clock() });
-    return { status: 'present', releaseId: record.id };
+    if (await writePresent(database, holder, { tag, source, version, releaseId: record.id, fingerprint, attemptedAt: clock(), kind: 'agent' })) return { status: 'present', releaseId: record.id };
+    // Deleted after the check of its record: the import starts again.
+    return importOne(database, input);
   }
   const zipChunks = await storeChunks(await open('zip'), manifest, storage, clock);
   const exeChunks = await storeChunks(await open('exe'), manifest.exe, storage, clock);
   const rows = fileRows(manifest, zipChunks, exeChunks), time = clock();
   await database.transaction(async tx => {
-    if (holder) await assertLease(tx, holder);
+    await assertWritable(tx, holder, tag);
     // Another import of the same id or version may have committed meanwhile.
     if (await tx.one(sql`SELECT id FROM agent_releases WHERE id=${record.id} OR version=${record.version} LIMIT 1`)) throw fail('versionConflict');
     await tx.exec(sql`INSERT INTO agent_releases (id,version,manifest,signature,sha256,size,created_at) VALUES (${record.id},${record.version},${record.manifest},${record.signature},${record.sha256},${record.size},${time})`);
     for (const row of rows) await tx.exec(sql`INSERT INTO agent_release_files (release_id,path,size,sha256,chunks) VALUES (${record.id},${row.path},${row.size},${row.sha256},${JSON.stringify(row.chunks)})`);
     await writeImportRow(tx, { tag, source, version, status: 'imported', releaseId: record.id, fingerprint, attemptedAt: time });
+    await clearDeletion(tx, tag);
     await tx.exec(sql`INSERT INTO audit (at,actor,action,target,server_id,scope,customer_id) VALUES(${time},'System',${releaseImportAuditActions[source]},${record.version},NULL,'portal',NULL)`);
   });
   return { status: 'imported', releaseId: record.id };
@@ -544,13 +605,18 @@ function releaseAssets(candidate) {
 /**
  * One GitHub release; failures become its failed import row. Once a download
  * of this check was rate limited (context.rateLimited), a release that needs a
- * download fails with rateLimited at once and sends no request.
+ * download fails with rateLimited at once and sends no request. A deleted tag
+ * gives 'skipped': no request, no row and no count, unless an Owner asked to
+ * import it again; such a tag is always tried, also with unchanged assets.
  */
 async function checkGithubRelease(database, context, candidate, requested) {
-  const { fetcher, clock } = context, { tag, version } = candidate, plugin = candidate.kind === 'plugin';
+  const { fetcher } = context, { tag, version } = candidate, plugin = candidate.kind === 'plugin';
+  // Read for each release, not once for the check: an Owner may have deleted it meanwhile.
+  const deletion = await database.one(sql`SELECT reimport_requested_at FROM release_deletions WHERE tag=${tag}`);
+  if (deletion && num(deletion.reimport_requested_at) === null) return 'skipped';
   const { found, fingerprint, kinds, limits } = releaseAssets(candidate);
   const previous = await database.one(sql`SELECT source,status,reason,fingerprint FROM agent_release_imports WHERE tag=${tag}`);
-  if (previous?.source === 'github' && previous.fingerprint === fingerprint) {
+  if (!deletion && previous?.source === 'github' && previous.fingerprint === fingerprint) {
     // Unchanged assets: a success stays as it is; a permanent failure waits for new assets or Check now.
     if (previous.status !== 'failed') return 'present';
     if (!requested && permanentReleaseFailures.has(previous.reason)) return 'failed';
@@ -574,18 +640,30 @@ async function checkGithubRelease(database, context, candidate, requested) {
     const outcome = plugin ? await importPluginOne(database, { ...input, name: candidate.name }) : await importOne(database, input);
     return outcome.status;
   } catch (error) {
+    if (error instanceof ReleaseDeleted) return 'skipped';
     if (!(error instanceof ReleaseImportFailure)) throw error;
     if (error.reason === 'rateLimited') context.rateLimited = true;
-    // LeaseLost from this write propagates: it is never recorded as a failure.
-    await writeHeldImportRow(database, context.holder, { tag, source: 'github', version, status: 'failed', reason: error.reason, fingerprint, attemptedAt: clock(), kind: candidate.kind });
-    return 'failed';
+    return checkFailed(database, context, { tag, version, reason: error.reason, fingerprint, kind: candidate.kind });
   }
 }
 
 /**
- * Deletes the chunks below releaseChunkPrefix that no file row of an agent
- * release that is not deleted and no file row of a plugin release references and that were written more than unusedMs ago.
- * A chunk that such a release shares with a deleted release stays. It pages
+ * The failed row of one tag of a check: 'failed', or 'skipped' when the release
+ * was deleted or a folder import met its import request meanwhile. LeaseLost propagates: it is never recorded as a failure.
+ */
+async function checkFailed(database, { holder, clock }, row) {
+  try {
+    return await writeFailure(database, holder, { ...row, source: 'github', attemptedAt: clock() }) ? 'failed' : 'skipped';
+  } catch (error) {
+    if (error instanceof ReleaseDeleted) return 'skipped';
+    throw error;
+  }
+}
+
+/**
+ * Deletes the chunks below releaseChunkPrefix that no file row of an agent or
+ * plugin release references and that were written more than unusedMs ago. A
+ * chunk that a stored release shared with a deleted one stays. It pages
  * through storage.list with the cursor and collects the candidates first; just
  * before each delete it reads the chunk again and keeps it when an import has
  * written it since. Any error (storage or database) stops the cleanup and is
@@ -596,9 +674,7 @@ async function checkGithubRelease(database, context, candidate, requested) {
 export async function cleanupReleaseChunks(database, { storage, clock = Date.now, log = message => console.error(message), held = () => true }) {
   let removed = 0;
   try {
-    const rows = await database.query(sql`SELECT f.chunks FROM agent_release_files f
-      WHERE NOT EXISTS (SELECT 1 FROM agent_release_states s WHERE s.release_id=f.release_id AND s.state='deleted')
-      UNION ALL SELECT p.chunks FROM plugin_release_files p`);
+    const rows = await database.query(sql`SELECT f.chunks FROM agent_release_files f UNION ALL SELECT p.chunks FROM plugin_release_files p`);
     const referenced = new Set();
     for (const row of rows) {
       const chunks = typeof row.chunks === 'string' ? JSON.parse(row.chunks) : row.chunks;
@@ -631,7 +707,11 @@ export async function cleanupReleaseChunks(database, { storage, clock = Date.now
  * One check of the release source. trigger 'maintenance' always checks;
  * trigger 'request' (the scheduler tick) checks when Check now (or a
  * migration) asked for it, and once on a fresh installation that never started a
- * check. A requested check retries every failed release.
+ * check. A requested check retries every failed release. Every check skips the
+ * deleted tags (after the selection, so no older release takes their place) and
+ * imports those with an import request (Import again). A requested tag that is
+ * no eligible release in the list fails with releaseMissing. With dev builds
+ * off, the requests of dev tags are cleared at the start.
  * Returns {status:'not-requested'} or {status:'skipped'} (lease held) without
  * a request, {status:'ok'|'failed', imported, present, failed, removedChunks}
  * after a check. A failed list fails the check; a failed release does not.
@@ -655,7 +735,11 @@ export async function runReleaseCheck(database, {
     if (trigger === 'request' && !requested) return { status: 'not-requested' };
     if (num(row.lease_until) !== null && Number(row.lease_until) > started) return { status: 'skipped' };
     await tx.exec(sql`UPDATE agent_release_source SET lease_holder=${holder},lease_until=${started + releaseImportLimits.leaseMs},last_started_at=${started} WHERE id=1`);
-    return { status: 'leased', requested, devBuilds: row.dev_builds === true };
+    const devBuilds = row.dev_builds === true;
+    const wanted = await tx.query(sql`SELECT tag,kind,version FROM release_deletions WHERE reimport_requested_at IS NOT NULL ORDER BY tag`);
+    const dropped = devBuilds ? [] : wanted.filter(item => isDevReleaseTag(item.tag));
+    for (const { tag } of dropped) await tx.exec(sql`UPDATE release_deletions SET reimport_requested_at=NULL WHERE tag=${tag}`);
+    return { status: 'leased', requested, devBuilds, wanted: wanted.filter(item => !dropped.includes(item)) };
   });
   if (lease.status !== 'leased') return { status: lease.status };
 
@@ -670,9 +754,12 @@ export async function runReleaseCheck(database, {
   renewal?.unref?.();
   const finish = fields => database.exec(sql`UPDATE agent_release_source SET lease_holder=NULL,lease_until=NULL,last_finished_at=GREATEST(${clock()}::bigint,last_started_at),${fields} WHERE id=1 AND lease_holder=${holder}`);
   const counts = { imported: 0, present: 0, failed: 0 };
+  const add = outcome => { if (outcome !== 'skipped') counts[outcome]++; };
   try {
-    let candidates = [], listFailure = null;
-    try { candidates = await listCandidates(fetcher, { devBuilds: lease.devBuilds }); } catch (error) {
+    let candidates = [], missing = [], listFailure = null;
+    try {
+      ({ candidates, missing } = await listCandidates(fetcher, { devBuilds: lease.devBuilds, requested: lease.wanted.map(item => item.tag) }));
+    } catch (error) {
       if (!(error instanceof ReleaseImportFailure)) throw error;
       listFailure = error;
     }
@@ -680,7 +767,10 @@ export async function runReleaseCheck(database, {
     const context = { fetcher, clock, storage, publicKeyPem, holder, rateLimited: false };
     for (const candidate of candidates) {
       if (lost) throw new LeaseLost('The release check lost its lease.');
-      counts[await checkGithubRelease(database, context, candidate, lease.requested)]++;
+      add(await checkGithubRelease(database, context, candidate, lease.requested));
+    }
+    for (const { tag, kind, version } of lease.wanted) {
+      if (missing.includes(tag)) add(await checkFailed(database, context, { tag, kind, version, reason: 'releaseMissing' }));
     }
     if (lost) throw new LeaseLost('The release check lost its lease.');
     const removedChunks = await cleanupReleaseChunks(database, { storage, clock, log, held: () => !lost });
@@ -740,7 +830,7 @@ async function importPluginFolder(database, { directory, name, version, storage,
     return { kind: 'plugin', name, version, releaseId: outcome.releaseId, status: outcome.status };
   } catch (error) {
     if (!(error instanceof ReleaseImportFailure)) throw error;
-    await writeImportRow(database, { tag, source: 'folder', version, status: 'failed', reason: error.reason, attemptedAt: clock(), kind: 'plugin' });
+    await writeFailure(database, null, { tag, source: 'folder', version, reason: error.reason, attemptedAt: clock(), kind: 'plugin' });
     throw new ReleaseFolderError(`Plugin ${name} ${version} was not imported: ${releaseImportReasonText[error.reason]}`);
   }
 }
@@ -750,7 +840,9 @@ async function importPluginFolder(database, { directory, name, version, storage,
  * The folder holds exactly one ServerDesk-Agent-X.Y.Z-release.json and its
  * four sibling files, or exactly one ServerDesk-Plugin-<name>-X.Y.Z-release.json
  * and its three sibling files. The same checks, chunks and transaction as a
- * GitHub import; the import row has the source folder. Missing or ambiguous
+ * GitHub import; the import row has the source folder. A folder import is
+ * deliberate: it also imports a deleted release, and a success removes the
+ * deletion record; a failure keeps it. Missing or ambiguous
  * files and every failure throw a ReleaseFolderError with an English message.
  * @returns {Promise<{kind?: 'plugin', name?: string, version: string, releaseId: string, status: 'imported'|'present'}>}
  */
@@ -780,7 +872,7 @@ export async function importReleaseFolder(database, {
     return { version, releaseId: outcome.releaseId, status: outcome.status };
   } catch (error) {
     if (!(error instanceof ReleaseImportFailure)) throw error;
-    await writeImportRow(database, { tag, source: 'folder', version, status: 'failed', reason: error.reason, attemptedAt: clock() });
+    await writeFailure(database, null, { tag, source: 'folder', version, reason: error.reason, attemptedAt: clock(), kind: 'agent' });
     throw new ReleaseFolderError(`Agent ${version} was not imported: ${releaseImportReasonText[error.reason]}`);
   }
 }

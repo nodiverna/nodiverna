@@ -15,10 +15,10 @@ export const routeAuditActions={
  releaseDisabled:'Agentrelease deaktiviert',
 } as const;
 
-export const pluginAuditActions={installQueued:'Plugin install queued',removalQueued:'Plugin removal queued',rolloutPlanned:'Plugin rollout planned',rolloutAcrossCustomers:'Plugin rollout across customers planned'} as const;
+export const pluginAuditActions={installQueued:'Plugin install queued',removalQueued:'Plugin removal queued',rolloutPlanned:'Plugin rollout planned',rolloutAcrossCustomers:'Plugin rollout across customers planned',releaseDeleted:'Plugin release deleted'} as const;
 /** The AD sign-in of plugin changes (lib/server/extensions/plugin-ad-sessions.ts). */
 export const adAuditActions={signIn:'AD sign-in',failed:'AD sign-in failed',signOut:'AD sign-out'} as const;
-export const releaseSourceAuditActions={checkRequested:'Agent release check requested',devBuildsOn:'Agent dev builds turned on',devBuildsOff:'Agent dev builds turned off'} as const;
+export const releaseSourceAuditActions={checkRequested:'Agent release check requested',devBuildsOn:'Agent dev builds turned on',devBuildsOff:'Agent dev builds turned off',importRequested:'Release import requested'} as const;
 /**
  * Display only: the release source had a GitHub token until the repository
  * became public. Old audit rows keep these actions; ui/devices/history/audit-display.ts

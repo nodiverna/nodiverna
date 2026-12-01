@@ -1,6 +1,6 @@
 {
-  "id": "4a353203-cbc4-4a45-a76b-56fb12ceba64",
-  "prevId": "0b5300a5-51a6-4c1b-a09e-25a2c60b4db7",
+  "id": "09dd3fa2-1541-4381-9188-ec8567b1022c",
+  "prevId": "4a353203-cbc4-4a45-a76b-56fb12ceba64",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -659,7 +659,7 @@
       "checkConstraints": {
         "agent_release_states_state_check": {
           "name": "agent_release_states_state_check",
-          "value": "state IN ('disabled','deleted')"
+          "value": "state = 'disabled'"
         }
       },
       "isRLSEnabled": false
@@ -8846,6 +8846,60 @@
         "rdp_session_ack": {
           "name": "rdp_session_ack",
           "value": "input_ack>=0 AND input_ack<=input_seq AND output_ack>=0 AND output_ack<=output_seq"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.release_deletions": {
+      "name": "release_deletions",
+      "schema": "",
+      "columns": {
+        "tag": {
+          "name": "tag",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reimport_requested_at": {
+          "name": "reimport_requested_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "release_deletions_kind_check": {
+          "name": "release_deletions_kind_check",
+          "value": "kind IN ('agent','plugin')"
         }
       },
       "isRLSEnabled": false

@@ -179,6 +179,8 @@ const {allPermissions}=load('lib/server/identity/access.ts'),{safeTarget}=load('
 const allCapabilities=[...Object.keys(expected),'install-all-updates'];
 const snapshot=(extra={})=>JSON.stringify({protocolVersion:3,mode:'Management',agentCapabilities:allCapabilities,...extra});
 const device=uuid();
+// The claim of an agent update requires its stored release.
+await d.exec(sql`INSERT INTO agent_releases(id,version,manifest,signature,sha256,size,created_at) VALUES('release-1','4.22.0','{}','x',${'a'.repeat(64)},1,${clock})`);
 await d.exec(sql`INSERT INTO servers(id,name,token_hash,created_at,last_seen,management,snapshot) VALUES(${device},${'SRV-041'},${'token'},${clock},${clock+1e12},1,${snapshot()})`);
 async function actor(name){
  const id=uuid(),roleId=uuid(),email=name+'@jobs.test',principal='private:'+email,at=Date.now();

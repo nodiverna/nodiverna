@@ -262,12 +262,12 @@ checks+=5;
 
 // The language tip in "Mein Konto".
 assert.equal(topicFor({view:'account'},'en').tips.at(-1),'Appearance and language are also in your account menu at the top right.');
-assert.deepEqual(topicFor({view:'settings',page:'agent-releases'},'en').tips,['New agent releases come from GitHub. They appear in the catalog after the daily cleanup or after you select “Check now” at the top of the page.','An imported release reaches devices only when you start an update with “Agent updates” in “All devices”. To deactivate or delete a release, open its row menu.'],'Agents → Releases has its own help topic');
+assert.deepEqual(topicFor({view:'settings',page:'agent-releases'},'en').tips,['New agent releases come from GitHub. They appear in the catalog after the daily cleanup or after you select “Check now” at the top of the page.','An imported release reaches devices only when you start an update with “Agent updates” in “All devices”. To deactivate or delete an agent release, open its row menu. Deleted releases stay out of later checks until you choose “Import again”.'],'Agents → Releases has its own help topic');
 assert.equal(topicFor({view:'add-device'},'en').title,'Add device');
 // The three Extensions views: F1 opens their own topic with two tips and the doc link Extensions.
-for(const [route,title,german] of [[{view:'devices',tab:'extensions'},'Extensions','Erweiterungen'],[{view:'device',deviceId:'d1',deviceSection:'extensions'},'Extensions','Erweiterungen'],[{view:'settings',page:'extensions'},'Extension releases','Releases der Erweiterungen']]){
+for(const [route,title,german,tips] of [[{view:'devices',tab:'extensions'},'Extensions','Erweiterungen',2],[{view:'device',deviceId:'d1',deviceSection:'extensions'},'Extensions','Erweiterungen',2],[{view:'settings',page:'extensions'},'Extension releases','Releases der Erweiterungen',3]]){
  const english=topicFor(route,'en'),de=topicFor(route,'de');
- assert.deepEqual([english.title,de.title,english.tips.length,english.docs.map(doc=>[doc.label,doc.file])],[title,german,2,[['Extensions','docs/extensions.md']]],JSON.stringify(route));
+ assert.deepEqual([english.title,de.title,english.tips.length,english.docs.map(doc=>[doc.label,doc.file])],[title,german,tips,[['Extensions','docs/extensions.md']]],JSON.stringify(route));
  assert.ok(english.tips.every(tip=>!/plugin/i.test(tip))&&de.tips.every(tip=>!/plugin/i.test(tip)),'no tip names a plugin');
 }
 for(const section of ['dhcp','dns'])assert.deepEqual(topicFor({view:'device',deviceId:'d1',deviceSection:'extensions',deviceDetail:section},'en').docs.map(doc=>doc.file),[`docs/${section}-server.md`,'docs/extensions.md'],`${section}: the doc link Extensions`);

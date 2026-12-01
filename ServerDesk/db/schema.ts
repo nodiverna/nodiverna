@@ -51,7 +51,7 @@ export const agentReleaseStates=pgTable('agent_release_states',{
  updated_at:bigint('updated_at',{mode:'number'}).notNull(),
  updated_by:text('updated_by').notNull()
 },()=>[
- check('agent_release_states_state_check',sql`state IN ('disabled','deleted')`)
+ check('agent_release_states_state_check',sql`state = 'disabled'`)
 ]);
 // The imported plugin releases (runtime/release-import.mjs, docs/agent-plugins.md):
 // the exact signed manifest bytes and signature, one row per name and version.
@@ -133,6 +133,20 @@ export const agentReleaseImports=pgTable('agent_release_imports',{
  check('agent_release_imports_status_check',sql`status IN ('imported','present','failed')`),
  check('agent_release_imports_reason_check',sql`(status = 'failed') = (reason IS NOT NULL)`),
  index('idx_agent_release_imports_attempted').on(sql`attempted_at DESC`)
+]);
+// One record per deleted release (lib/server/agent/release-deletion.ts), separate
+// from agent_release_imports so a failed import cannot remove it. Checks skip the
+// tag until an Owner asks for it again (reimport_requested_at); a successful
+// import removes the record. The tag is agent-v<version> or plugin-<name>-v<version>.
+export const releaseDeletions=pgTable('release_deletions',{
+ tag:text('tag').primaryKey().notNull(),
+ kind:text('kind').notNull(),
+ version:text('version').notNull(),
+ deleted_at:bigint('deleted_at',{mode:'number'}).notNull(),
+ deleted_by:text('deleted_by').notNull(),
+ reimport_requested_at:bigint('reimport_requested_at',{mode:'number'})
+},()=>[
+ check('release_deletions_kind_check',sql`kind IN ('agent','plugin')`)
 ]);
 // The single row of the release source nodiverna/nodiverna (a public
 // repository, read without sign-in): the lease of the running check and the

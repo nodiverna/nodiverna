@@ -4,34 +4,41 @@
 // (Settings → Extensions, ui/settings/extension-releases.tsx); the release source imports both. "Check now" is the page
 // primary in the page header (PageFrame.header). One GET /api/releases loads the catalog with the source; the
 // page asks again every 5 s while a check is queued or running, else every minute, and on every console refresh.
-// A release row opens its details; its menu disables or deletes it after a confirmation, sent through useStepUp
-// (no action of this page needs a step-up proof up front; the MFA dialog opens only when the server asks for one). Sample devices change nothing here: the page shows
-// and changes the real catalog. The switch "Import dev builds" of the release source card goes through its own useStepUp:
+// A release row opens its details; its menu deactivates or deletes it after a confirmation. The delete is the shared
+// flow of useReleaseDelete, also for both kinds in the release source card. "Import again" of a deleted release needs
+// no confirmation. Every request goes through useStepUp (no action of this page needs a step-up proof up front; the
+// MFA dialog opens only when the server asks for one), and while one is out the other actions wait. Focus stays in its
+// section when a row or button goes away (useKeptFocus). Sample devices change nothing here: the page shows and changes
+// the real catalog. The switch "Import dev builds" of the release source card goes through its own useStepUp:
 // it moves at once and rolls back when the request fails or the MFA dialog is cancelled. A dev build (X.Y.Z-dev.<sha7>)
 // shows the neutral "Dev build" tag and never the accent "Latest".
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useClockNow} from '@/ui/base/clock-store';
 import {toast} from 'sonner';
-import {Ban,Info,Package,PackageOpen,RefreshCw,ShieldCheck,Trash2} from 'lucide-react';
+import {Ban,Info,Package,PackageOpen,RefreshCw,ShieldCheck} from 'lucide-react';
 import type {Viewer} from '@/lib/types';
-import type {ReleaseSourceView} from '@/lib/server/agent/release-source';
+import type {DeleteBlocked} from '@/lib/server/agent/release-deletion';
+import type {ReleaseDeletedRow,ReleaseSourceView} from '@/lib/server/agent/release-source';
 import {sortTableRows} from '@/ui/base/table-sort';
 import {formatBytes} from '@/lib/i18n/format';
 import {api,message} from '@/ui/base/api';
 import {MfaStepUp} from '@/ui/session/mfa-step-up';
 import {useStepUp} from '@/ui/session/step-up-retry';
 import {frameHeader,useFrameRefresh,type PageFrame} from '@/ui/shell/page-frame';
-import {DevBuildTag,ReleaseSource,releaseSourceWorking} from '@/ui/settings/release-source';
+import {ReleaseDeleteDialog} from '@/ui/settings/release-delete-dialog';
+import {DevBuildTag,ReleaseSource,releaseLabel,releaseSourceWorking} from '@/ui/settings/release-source';
+import {deleteMenuEntry,useReleaseDelete} from '@/ui/settings/use-release-delete';
 import {Btn,Card,CopyValue,Drawer,Facts,Menu,SettingsPage,StatusPill,exactTime,relativeTime,type MenuEntry} from '@/ui/kit/kit';
 import {ConfirmDialog} from '@/ui/kit/confirm-dialog';
 import {DataTable,type DataColumn,type TableSort} from '@/ui/kit/data-table';
+import {useKeptFocus} from '@/ui/kit/use-kept-focus';
 import {useLocale,useT,type Translate} from '@/ui/base/locale';
 import '@/ui/settings/release-management.css';
 
-export type Release={id:string;version:string;sha256:string;size:number;createdAt:number;active:boolean;latest:boolean;dev?:boolean;changelog:{features:string[];fixes:string[]}|null};
-type Retirement={release:Release;action:'disable'|'delete'};
-type RetirePayload={action:'disable'|'delete';releaseId:string;confirm:true};
+export type Release={id:string;version:string;sha256:string;size:number;createdAt:number;active:boolean;latest:boolean;dev?:boolean;deleteBlocked?:DeleteBlocked;changelog:{features:string[];fixes:string[]}|null};
+type DisablePayload={action:'disable';releaseId:string;confirm:true};
 type DevBuildsPayload={action:'devBuilds';enabled:boolean};
+type ReimportPayload={action:'reimport';tag:string};
 type ReleaseColumn='version'|'registered';
 // While a check of the release source is queued or running the page asks every 5 s, else every minute.
 export const releasePollMs={busy:5000,idle:60000} as const;
@@ -41,18 +48,17 @@ export function ReleaseStatus({release}:{release:Pick<Release,'active'>}){
  const t=useT();
  return release.active?<StatusPill kind="success">{t('releases.available')}</StatusPill>:<StatusPill kind="neutral">{t('releases.disabled')}</StatusPill>;
 }
-/** Why Disable or Delete of a release cannot run: the latest release stays, and one request at a time. */
-export function retireBlockedReason(release:Pick<Release,'latest'>,busy:boolean,t:Translate):string|undefined{
+/** Why Deactivate of a release cannot run: the latest release stays, and one request at a time. */
+export function disableBlockedReason(release:Pick<Release,'latest'>,busy:boolean,t:Translate):string|undefined{
  return release.latest?t('releases.latestBlocked'):busy?t('kit.busy'):undefined;
 }
-/** The row menu of a release: Show details, Disable… (only while active), then Delete… after a separator. */
-export function releaseMenu(release:Release,{busy,t,onDetails,onRetire}:{busy:boolean;t:Translate;onDetails:()=>void;onRetire:(action:'disable'|'delete')=>void}):MenuEntry[]{
- const blocked=retireBlockedReason(release,busy,t);
+/** The row menu of a release: Show details, Deactivate… (only while active), then Delete… after a separator. */
+export function releaseMenu(release:Release,{busy,t,onDetails,onDisable,onDelete}:{busy:boolean;t:Translate;onDetails:()=>void;onDisable:()=>void;onDelete:()=>void}):MenuEntry[]{
  return [
   {id:'details',label:t('releases.menu.details'),icon:Info,onSelect:onDetails},
-  ...(release.active?[{id:'disable',label:t('releases.menu.disable'),icon:Ban,blocked,onSelect:()=>onRetire('disable')}]:[]),
+  ...(release.active?[{id:'disable',label:t('releases.menu.disable'),icon:Ban,blocked:disableBlockedReason(release,busy,t),onSelect:onDisable}]:[]),
   {id:'separator',separator:true},
-  {id:'delete',label:t('releases.menu.delete'),icon:Trash2,danger:true,blocked,onSelect:()=>onRetire('delete')},
+  deleteMenuEntry({kind:'agent',deleteBlocked:release.deleteBlocked,busy,t,onDelete}),
  ];
 }
 
@@ -64,7 +70,7 @@ export function ReleaseTag({release}:{release:Pick<Release,'latest'|'dev'>}){
 }
 
 /** The agent release table: Version with the Latest or Dev build tag, Status, Size, Registered and the row menu. The rows come in the server order (newest first) until a column sorts. */
-export function ReleasesTable({releases,now,busy,onOpen,onRetire}:{releases:readonly Release[];now:number;busy:boolean;onOpen:(release:Release)=>void;onRetire:(retirement:Retirement)=>void}){
+export function ReleasesTable({releases,now,busy,onOpen,onDisable,onDelete}:{releases:readonly Release[];now:number;busy:boolean;onOpen:(release:Release)=>void;onDisable:(release:Release)=>void;onDelete:(release:Release)=>void}){
  const t=useT(),[locale]=useLocale(),[sort,setSort]=useState<TableSort<ReleaseColumn>|null>(null);
  const rows=sortTableRows(releases,sort,{version:release=>release.version,registered:release=>release.createdAt});
  const columns:DataColumn<Release>[]=[
@@ -73,7 +79,7 @@ export function ReleasesTable({releases,now,busy,onOpen,onRetire}:{releases:read
   {id:'size',label:t('releases.col.size'),mono:true,align:'end',cell:release=>formatBytes(locale,release.size)},
   {id:'registered',label:t('releases.registered'),sort:{first:'desc'},cell:release=><time className="sdx-muted-cell" dateTime={new Date(release.createdAt).toISOString()} title={exactTime(release.createdAt,locale)}>{relativeTime(release.createdAt,now,locale)}</time>},
   {id:'actions',label:t('fleet.col.actions'),hideLabel:true,className:'sdx-col-actions',align:'end',cell:release=><Menu label={t('releases.actionsFor',{version:release.version})}
-   entries={releaseMenu(release,{busy,t,onDetails:()=>onOpen(release),onRetire:action=>onRetire({release,action})})}/>},
+   entries={releaseMenu(release,{busy,t,onDetails:()=>onOpen(release),onDisable:()=>onDisable(release),onDelete:()=>onDelete(release)})}/>},
  ];
  return <DataTable<Release> columns={columns} rows={rows} rowKey={release=>release.id} label={t('releases.title')} variant="flush" cards entranceId="agent-releases"
   sort={sort} onSort={next=>setSort(next as TableSort<ReleaseColumn>)} onOpen={onOpen} openLabel={release=>t('agentUpdates.agentVersion',{version:release.version})}
@@ -101,7 +107,7 @@ export default function AgentReleasesPage({viewer,now:pinnedNow,frame}:{viewer:V
  const now=useClockNow(pinnedNow);
  const t=useT(),[locale]=useLocale();
  const [data,setData]=useState<{releases:Release[];source:ReleaseSourceView|null;loadedAt:number}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
- const [detailId,setDetailId]=useState<string|null>(null),[asking,setAsking]=useState<Retirement|null>(null),[checking,setChecking]=useState(false);
+ const [detailId,setDetailId]=useState<string|null>(null),[disabling,setDisabling]=useState<Release|null>(null),[checking,setChecking]=useState(false),[importing,setImporting]=useState<string|null>(null);
  const alive=useRef(true),generation=useRef(0),controller=useRef<AbortController|null>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;controller.current?.abort();};},[]);
  const load=useCallback(async()=>{
@@ -118,16 +124,30 @@ export default function AgentReleasesPage({viewer,now:pinnedNow,frame}:{viewer:V
   const timer=setInterval(()=>void load(),working?releasePollMs.busy:releasePollMs.idle);
   return()=>clearInterval(timer);
  },[load,working]);
- const retire=useStepUp<RetirePayload,unknown>({locale,needsStepUp:()=>false,send:payload=>api('/api/releases',payload)});
- const confirmRetire=async(selected:Retirement)=>{
-  setAsking(null);
-  const done=await retire.run({action:selected.action,releaseId:selected.release.id,confirm:true});
+ const disable=useStepUp<DisablePayload,unknown>({locale,needsStepUp:()=>false,send:payload=>api('/api/releases',payload)});
+ const confirmDisable=async(release:Release)=>{
+  setDisabling(null);
+  const done=await disable.run({action:'disable',releaseId:release.id,confirm:true});
   if(!alive.current)return;
-  if(done===null){void load();return;}
-  toast.success(t(selected.action==='disable'?'releases.disabled.toast':'releases.deleted.toast',{version:selected.release.version}));
-  if(selected.action==='delete'&&detailId===selected.release.id)setDetailId(null);
+  if(done!==null)toast.success(t('releases.disabled.toast',{version:release.version}));
   void load();
  };
+ const removal=useReleaseDelete({reload:()=>void load(),onDeleted:id=>setDetailId(current=>current===id?null:current)});
+ const reimport=useStepUp<ReimportPayload,{source:ReleaseSourceView}>({locale,needsStepUp:()=>false,send:payload=>api<{source:ReleaseSourceView}>('/api/releases',payload)});
+ const importAgain=async(row:ReleaseDeletedRow)=>{
+  if(reimport.busy)return;
+  setImporting(row.tag);
+  const result=await reimport.run({action:'reimport',tag:row.tag});
+  if(!alive.current)return;
+  setImporting(null);
+  if(result){
+   setData(current=>current&&{...current,source:result.source,loadedAt:Date.now()});
+   toast.success(t('releaseSource.reimportToast',{version:releaseLabel(row)}));
+  }
+  // It also replaces a poll that is still out, so its older answer cannot bring the button back.
+  void load();
+ };
+ const busy=disable.busy||removal.busy||reimport.busy,focusHome=useKeptFocus();
  const checkNow=async()=>{
   if(checking||working)return;
   setChecking(true);
@@ -150,23 +170,26 @@ export default function AgentReleasesPage({viewer,now:pinnedNow,frame}:{viewer:V
  };
  const releases=data?.releases??[],detail=releases.find(release=>release.id===detailId),source=data?.source??null;
  const primary=<Btn variant="primary" icon={RefreshCw} loading={checking} blocked={working?t('releaseSource.blocked.running'):undefined} onClick={()=>void checkNow()}>{t('releaseSource.checkNow')}</Btn>;
- const wide=data&&<div className="sdx-release-tables">
-  <Card title={t('releases.title')} icon={Package} iconTone="accent" className="sdx-agent-releases" flush>
-   <ReleasesTable releases={releases} now={data.loadedAt||now} busy={retire.busy} onOpen={release=>setDetailId(release.id)} onRetire={setAsking}/>
+ const wide=data&&<div className="sdx-release-tables" data-focus-section="">
+  <Card title={t('releases.title')} icon={Package} iconTone="accent" className="sdx-agent-releases" focusTarget flush>
+   <ReleasesTable releases={releases} now={data.loadedAt||now} busy={busy} onOpen={release=>setDetailId(release.id)} onDisable={setDisabling}
+    onDelete={release=>removal.ask({kind:'agent',releaseId:release.id,label:release.version})}/>
   </Card>
  </div>;
- const retirement=asking?.action==='disable'?{title:'releases.disable.title',body:'releases.disable.body',confirm:'releases.disable.confirm'} as const:{title:'releases.delete.title',body:'releases.delete.body',confirm:'releases.delete.confirm'} as const;
  return <>
   {frameHeader(frame,primary)}
   <SettingsPage className="sdx-agent-releases-page" label={t('nav.settings.agentReleases')} loading={!data&&!error} loadError={error?`${t('releases.loadFailed')}${data?' '+t('notifications.staleData'):''}`:undefined} onRetry={()=>void load()} retrying={loading} wide={wide}>
-   {source&&<ReleaseSource source={source} now={data?.loadedAt||now} onDevBuilds={changeDevBuilds} devBuildsBusy={devBuilds.busy}/>}
+   {source&&<ReleaseSource source={source} now={data?.loadedAt||now} onDevBuilds={changeDevBuilds} devBuildsBusy={devBuilds.busy}
+    busy={busy} importing={importing} onDelete={removal.ask} onReimport={row=>void importAgain(row)}/>}
   </SettingsPage>
   <Drawer open={!!detail} onClose={()=>setDetailId(null)} icon={Package} title={detail?t('agentUpdates.agentVersion',{version:detail.version}):''} description={detail?.latest?t('releases.latest'):detail?.dev?<DevBuildTag/>:undefined}>
    {detail&&<ReleaseDetails release={detail} now={data?.loadedAt||now}/>}
   </Drawer>
-  <ConfirmDialog open={!!asking} onOpenChange={open=>{if(!open)setAsking(null);}} tone={asking?.action==='delete'?'danger':'default'}
-   title={t(retirement.title,{version:asking?.release.version??''})} body={t(retirement.body)} confirmLabel={t(retirement.confirm)} onConfirm={()=>{if(asking)void confirmRetire(asking);}}/>
-  <MfaStepUp {...retire.dialog}/>
+  <ConfirmDialog open={!!disabling} onOpenChange={open=>{if(!open)setDisabling(null);}}
+   title={t('releases.disable.title',{version:disabling?.version??''})} body={t('releases.disable.body')} confirmLabel={t('releases.disable.confirm')} onConfirm={()=>{if(disabling)void confirmDisable(disabling);}}/>
+  <ReleaseDeleteDialog flow={removal} body="releases.delete.body" closeFocusTo={focusHome}/>
+  <MfaStepUp {...disable.dialog}/>
+  <MfaStepUp {...reimport.dialog}/>
   <MfaStepUp {...devBuilds.dialog}/>
  </>;
 }

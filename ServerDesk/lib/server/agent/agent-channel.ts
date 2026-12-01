@@ -282,7 +282,7 @@ export async function agentChannel(request:Request){try{
    if(uninstalling)guards.push(canSql(jobActor,'instance.owner'));
    const scope=job.action==='runbook-step'?await (await import('../automation/automation-runbooks')).scopedRunbookClaimGuard(job.id,d.id,parameters.runId):job.action==='desired-state-test'||job.action==='desired-state-apply'?await desiredJobClaimGuard(job.id,d.id):sql`TRUE`;
    const releaseId=jsonText(sql`jobs.parameters`,'releaseId');
-   const authorization=sql`${sql.join([...guards,sql`TRUE`].map(guard=>sql`(${guard})`),sql` AND `)} AND (jobs.action<>'agent-update' OR (jsonb_typeof(${jsonPath(sql`jobs.parameters`,'releaseId')})='string' AND NOT EXISTS (SELECT 1 FROM agent_release_states WHERE release_id=${releaseId}))) AND (${scope}) AND (${adClaimGuard(time,jobActor)})`;
+   const authorization=sql`${sql.join([...guards,sql`TRUE`].map(guard=>sql`(${guard})`),sql` AND `)} AND (jobs.action<>'agent-update' OR (jsonb_typeof(${jsonPath(sql`jobs.parameters`,'releaseId')})='string' AND EXISTS (SELECT 1 FROM agent_releases WHERE id=${releaseId}) AND NOT EXISTS (SELECT 1 FROM agent_release_states WHERE release_id=${releaseId}))) AND (${scope}) AND (${adClaimGuard(time,jobActor)})`;
    claimGuards.set(job.id,authorization);
    // A parallel job takes no device lease; exclusive and sole jobs, and every job of an older agent, take it as before.
    const leased=!parallelAgent||mode!=='parallel';

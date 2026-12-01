@@ -13,6 +13,7 @@ import {agentMeetsMinimum,comparePluginVersions,pluginOperations,snapshotPlugin,
 import {installablePluginRelease,pluginReleases,storedPluginRelease,type PluginReleaseEntry,type StoredPluginRelease} from './plugin-releases';
 import {pluginNamePattern} from '../../../runtime/plugin-release-verify.mjs';
 import {isDevVersion} from '../../../runtime/release-version.mjs';
+import {deleteBlocks} from '../agent/release-deletion';
 import {devBuildsEnabled} from '../agent/release-source';
 import {storedDns} from './dns-data';
 import {DNS_ZONE_READ} from '../../dns';
@@ -32,10 +33,14 @@ export {pluginAuditActions};
 /** The plugin name of a request, else 400. */
 export function pluginName(value:unknown):string{if(typeof value!=='string'||!pluginNamePattern.test(value))throw new HttpError('apiError.plugin.invalid');return value;}
 
-/** GET /api/plugins: the releases for a viewer with plugins.manage on at least one device, or for an Owner; 403 otherwise. */
+/** GET /api/plugins: the releases for a viewer with plugins.manage on at least one device, or for an Owner; 403 otherwise. Only Owners get deleteBlocked. */
 export async function pluginReleaseView(v:Viewer):Promise<{releases:PluginReleaseEntry[]}>{
- if(!(await allowedDeviceIds(v,'plugins.manage')).length&&!await can(v,'instance.owner'))throw new HttpError('apiError.plugin.rightMissing');
- return {releases:await pluginReleases()};
+ const owner=await can(v,'instance.owner');
+ if(!owner&&!(await allowedDeviceIds(v,'plugins.manage')).length)throw new HttpError('apiError.plugin.rightMissing');
+ const releases=await pluginReleases();
+ if(!owner)return {releases};
+ const blocked=await deleteBlocks();
+ return {releases:releases.map(release=>({...release,deleteBlocked:blocked('plugin',release.id)}))};
 }
 
 type QueuedJob={id:string;serverId:string;kind:string;target:string;parameters:Record<string,unknown>;auditTarget:string;auditAction:string};

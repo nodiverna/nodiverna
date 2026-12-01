@@ -138,7 +138,13 @@ translated(releaseSourceAuditTarget,actions.retiredReleaseSourceAuditActions.tok
 translated(releaseSourceAuditTarget,actions.releaseSourceAuditActions.checkRequested,'Agent releases','Agent-Releases','the agent release source target of a check');
 // The release source has no token since the repository is public: Check now and the dev builds switch write. Old token rows keep their labels.
 translated(releaseSourceAuditTarget,actions.releaseSourceAuditActions.devBuildsOn,'Agent releases','Agent-Releases','the agent release source target of the dev builds switch');
-check(Object.keys(actions.releaseSourceAuditActions),['checkRequested','devBuildsOn','devBuildsOff'],'releaseSourceAuditActions has checkRequested and the dev builds switch');
+check(Object.keys(actions.releaseSourceAuditActions),['checkRequested','devBuildsOn','devBuildsOff','importRequested'],'releaseSourceAuditActions has checkRequested, the dev builds switch and the import request');
+// Deleted releases: a delete of an extension release and "Import again"; the target is the release or its tag, unchanged.
+for(const [action,stored,code,enText,deText,target] of [[actions.pluginAuditActions.releaseDeleted,'Plugin release deleted','plugin.release.delete','Extension release deleted','Release der Erweiterung gelöscht','dhcp 1.1.2'],[actions.releaseSourceAuditActions.importRequested,'Release import requested','release.importRequested','Release import requested','Release-Import angefordert','plugin-dhcp-v1.1.2']]){
+ const view=auditActionView(action);
+ check([action,view.known,view.code,view.category,en[view.labelKey],de[view.labelKey]],[stored,true,code,'settings',enText,deText],`"${stored}" has its code, category and labels`);
+ check(shown(target,action,'de').text,target,`the target of ${code}`);
+}
 check(actions.retiredReleaseSourceAuditActions,{tokenSet:'GitHub token for agent releases saved',tokenRemoved:'GitHub token for agent releases removed'},'the retired texts, display only');
 for(const [action,code,enText,deText] of [['GitHub token for agent releases saved','release.token.set','GitHub token for agent releases saved','GitHub-Token für Agent-Releases gespeichert'],['GitHub token for agent releases removed','release.token.remove','GitHub token for agent releases removed','GitHub-Token für Agent-Releases entfernt']]){
  const view=auditActionView(action);

@@ -5,6 +5,8 @@
 // the confirmation that posts deploy to /api/plugins at once, without a step-up first. Dev builds (X.Y.Z-dev.<sha7>):
 // the candidates follow the rank (a release above a dev build of its base, another dev build of the same base
 // replaces one), a dev agent meets a minimum by its base, and the version cell carries the neutral "Dev build" tag.
+// The row menu ("Roll out…", a separator, "Delete…") with its blocked reasons, and the shared delete flow on this page:
+// the question with the devices that have the version (not with sample devices), success, error and MFA.
 // React SSR and a small hook harness; no browser, no server.
 import '../../support/register.mjs';
 import assert from 'node:assert/strict';
@@ -13,7 +15,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {readFileSync} from 'node:fs';
 const h=React.createElement;
 const {LocaleProvider}=await import('../../../ui/base/locale.tsx');
-const {default:ExtensionsPage,ExtensionReleasesTable,pluginRolloutCandidates,pluginRolloutLimit,rolloutConfirmation}=await import('../../../ui/settings/extension-releases.tsx');
+const {default:ExtensionsPage,ExtensionReleasesTable,extensionDeletion,extensionReleaseMenu,pluginRolloutCandidates,pluginRolloutLimit,rolloutConfirmation}=await import('../../../ui/settings/extension-releases.tsx');
 const {translate}=await import('../../../lib/i18n/translate.ts');
 let checks=0;
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
@@ -82,17 +84,23 @@ ok(!/variant="primary"[^\n]*rollOut|frameHeader\(frame,/.test(readFileSync('ui/s
 
 // ---- The table: columns, blocked reasons, installed count, the empty state ----
 const releaseRows=[release,{...release,id:'22222222-2222-4222-8222-222222222222',version:'1.0.0'},{...release,id:'33333333-3333-4333-8333-333333333333',name:'dns',target:'dns',version:'1.0.0',active:false}];
-const tableProps=(extra={})=>({releases:releaseRows,servers,viewer,demo:false,now:nowAt,onRollOut:()=>{},...extra});
+const tableProps=(extra={})=>({releases:releaseRows,servers,viewer,demo:false,now:nowAt,busy:false,onRollOut:()=>{},onDelete:()=>{},...extra});
 await withHooks(()=>{
  const table=props=>{hooks.cursor=0;return nodes(ExtensionReleasesTable(props)).find(node=>node.props?.columns&&node.props?.rows);};
  const cells=(props,column)=>{const found=table(props);const def=found.props.columns.find(item=>item.id===column);return found.props.rows.map(row=>def.cell(row));};
  const found=table(tableProps());
  check([found.props.label,found.props.cards,found.props.entranceId,found.props.variant],['Extension releases',true,'extension-releases','flush'],'a flush DataTable with cards');
- check(found.props.columns.map(column=>column.label),['Extension','Version','Minimum agent','Installed on','Imported','Roll out'],'the columns of the release table');
- check(found.props.columns.at(-1).hideLabel,true,'the Roll out head is for screen readers');
- check(cells(tableProps(),'rollOut').map(node=>[node.props.children,node.props.blocked]),[['Roll out',undefined],['Roll out','No device has an older version of this extension.'],['Roll out','This extension release is disabled.']],'Roll out: open for 1.1.0, blocked without older devices and for a disabled release');
+ check(found.props.columns.map(column=>column.label),['Extension','Version','Minimum agent','Installed on','Imported','Actions'],'the columns of the release table');
+ check(found.props.columns.at(-1).hideLabel,true,'the actions head is for screen readers');
+ const menus=props=>cells(props,'actions'),entry=(menu,id)=>menu.props.entries.find(item=>item.id===id);
+ check(menus(tableProps()).map(menu=>menu.props.label),['Actions for DHCP extension 1.1.0','Actions for DHCP extension 1.0.0','Actions for DNS extension 1.0.0'],'one named row menu per release');
+ check(menus(tableProps())[0].props.entries.map(item=>[item.id,item.label,item.danger??false,item.separator??false]),[['rollOut','Roll out…',false,false],['separator',undefined,false,true],['delete','Delete…',true,false]],'Roll out…, a separator, then the danger entry Delete…');
+ check(menus(tableProps()).map(menu=>entry(menu,'rollOut').blocked),[undefined,'No device has an older version of this extension.','This extension release is disabled.'],'Roll out: open for 1.1.0, blocked without older devices and for a disabled release');
+ const reasons=releaseRows.map((row,index)=>({...row,deleteBlocked:['latest','inUse',null][index]}));
+ check(menus(tableProps({releases:reasons,busy:true})).map(menu=>entry(menu,'delete').blocked),['Installs and repairs use the latest release of this extension. Import a newer release before you delete this one.','Jobs that install this release are running or waiting. Wait for them to finish, or cancel the waiting jobs.',translate('en','kit.busy')],'Delete: the latest rule, the open jobs, then a running request');
+ check(menus(tableProps({releases:reasons}))[2].props.entries.at(-1).blocked,undefined,'Delete is open otherwise');
  check(cells(tableProps(),'installed'),['1 device','5 devices','0 devices'],'Installed on counts the visible devices with this version');
- check(cells(tableProps({demo:true}),'rollOut')[0].props.blocked,'Not available for sample devices.','in demo mode Roll out stays blocked (its targets are samples)');
+ check([entry(menus(tableProps({demo:true}))[0],'rollOut').blocked,entry(menus(tableProps({demo:true}))[0],'delete').blocked],['Not available for sample devices.',undefined],'in demo mode Roll out stays blocked (its targets are samples); Delete works on the real releases');
  const name=text(render(cells(tableProps(),'extension')[0]));
  check(name,'DHCP extension dhcp','the extension cell: the extension name and the technical name');
  const empty=table(tableProps({releases:[]})).props.empty;
@@ -105,8 +113,10 @@ await withHooks(()=>{
  ok(render(cells(tableProps({releases:[devRow]}),'version')[0]).includes('class="sdx-tag"'),'the neutral tag, not the accent');
  ok(text(render(cells(tableProps({releases:[devRow]}),'version')[0],'de')).includes('Dev-Build'),'the German tag');
  const opened=[];
- cells(tableProps({onRollOut:value=>opened.push(value.id)}),'rollOut')[0].props.onClick();
- check(opened,[release.id],'Roll out opens the drawer of its release');
+ const opening=menus(tableProps({onRollOut:value=>opened.push(['roll out',value.id]),onDelete:value=>opened.push(['delete',value.id])}))[0];
+ entry(opening,'rollOut').onSelect();entry(opening,'delete').onSelect();
+ check(opened,[['roll out',release.id],['delete',release.id]],'the entries open the drawer and the question of their release');
+ check(extensionReleaseMenu(release,{...tableProps(),t:(key,params)=>translate('de',key,params)}).filter(item=>item.label).map(item=>item.label),['Ausrollen…','Löschen…'],'the German menu');
 });
 
 // ---- The drawer and the confirmation ----
@@ -143,6 +153,44 @@ await withHooks(()=>{
  check(confirmation.description,'The extension runs as SYSTEM on this server and reads the DHCP server. It does not connect to the network on its own.','a DHCP rollout keeps the DHCP install hint');
  check(hooks.states[3],null,'the drawer closes');
 });
+
+// ---- The delete on this page: the question, one request, success, error and MFA ----
+{
+ const t=(key,params)=>translate('en',key,params);
+ check(extensionDeletion(release,servers,false,t),{kind:'plugin',releaseId:release.id,label:'DHCP extension 1.1.0',lines:[{label:'Installed on',value:'1 device'}]},'the name with the version, and the devices that have it');
+ check(extensionDeletion(release,servers,true,t),{kind:'plugin',releaseId:release.id,label:'DHCP extension 1.1.0'},'with sample devices: no device count');
+ const {toast}=await import('sonner'),saved={fetch:globalThis.fetch,success:toast.success,error:toast.error};
+ const calls=[],toasts=[];let answer=()=>Response.json({ok:true});
+ toast.success=text=>toasts.push(['success',text]);toast.error=text=>toasts.push(['error',text]);
+ globalThis.fetch=async(url,init)=>{if(init?.body){calls.push([String(url),JSON.parse(init.body)]);return answer(JSON.parse(init.body));}return Response.json({releases:releaseRows});};
+ const settle=async()=>{for(let n=0;n<20;n++)await new Promise(resolve=>setImmediate(resolve));};
+ try{
+  await withHooks(async()=>{
+   const props={servers,viewer:owner,demo:false,now:nowAt,onConfirm:()=>{},frame};
+   const all=()=>{hooks.cursor=0;return nodes(ExtensionsPage(props));};
+   all();hooks.states[0]=releaseRows;
+   const dialog=()=>{const found=all().find(node=>node.props?.flow);const cursor=hooks.cursor,inner=nodes(found.type(found.props));hooks.cursor=cursor;return {flow:found.props.flow,body:found.props.body,confirm:inner.find(node=>node.props?.onConfirm),mfa:inner.find(node=>node.props?.onVerified)};};
+   const ask=()=>{all().find(node=>node.props?.onRollOut&&node.props?.onDelete).props.onDelete(release);return dialog();};
+   let shown=ask();
+   check([shown.body,shown.confirm.props.open,shown.confirm.props.tone,shown.confirm.props.title,shown.confirm.props.body,shown.confirm.props.lines,shown.confirm.props.confirmLabel],['extensions.releases.deleteBody',true,'danger','Delete release DHCP extension 1.1.0?',t('extensions.releases.deleteBody'),[{label:'Installed on',value:'1 device'}],'Delete release'],'the question of this page');
+   shown.confirm.props.onOpenChange(false);
+   check([dialog().confirm.props.open,calls],[false,[]],'Cancel sends nothing');
+   hooks.states[3]=release.id;shown=ask();
+   shown.confirm.props.onConfirm();await settle();
+   check([calls,toasts,hooks.states[3],dialog().confirm.props.open],[[['/api/plugins',{action:'delete',releaseId:release.id,confirm:true}]],[['success','Release DHCP extension 1.1.0 deleted.']],null,false],'one request to /api/plugins, the toast, and the rollout drawer of the release closes');
+   answer=()=>Response.json({code:'CONFLICT',messageKey:'apiError.plugin.releaseInUse',params:{}},{status:409});
+   ask().confirm.props.onConfirm();await settle();
+   check([calls.length,toasts.at(-1),dialog().confirm.props.open],[2,['error','Jobs that install this release are running or waiting. Wait for them to finish, or cancel the waiting jobs.'],false],'a failure shows the error of the server');
+   answer=payload=>payload.managementToken?Response.json({ok:true}):Response.json({code:'MFA_LOGIN_REQUIRED',messageKey:'apiError.mfa.loginRequired',params:{}},{status:403});
+   ask().confirm.props.onConfirm();await settle();
+   check(dialog().mfa.props.open,true,'an ended MFA session opens MfaStepUp');
+   dialog().mfa.props.onClose();await settle();
+   check([calls.length,toasts.length,dialog().confirm.props.open],[3,2,false],'cancelling keeps the release');
+   ask().confirm.props.onConfirm();await settle();dialog().mfa.props.onVerified({managementToken:'fresh'});await settle();
+   check([calls.at(-1),toasts.at(-1)[0]],[['/api/plugins',{action:'delete',releaseId:release.id,confirm:true,managementToken:'fresh'}],'success'],'the same request with the proof');
+  });
+ }finally{globalThis.fetch=saved.fetch;toast.success=saved.success;toast.error=saved.error;}
+}
 
 // ---- The rollout confirmation describes the rolled-out extension ----
 {

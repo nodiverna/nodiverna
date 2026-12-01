@@ -37,7 +37,10 @@
 // the live MFA login session and the Owner right are enough.
 // Distributing signed agent and plugin releases is routine: the agent
 // verifies every release against the publisher key, and the write needs the
-// live MFA session, the right and a confirmation.
+// live MFA session, the right and a confirmation. Deleting an imported release
+// and asking to import it again are routine too: both need the Owner right and
+// the live MFA session, the deletion also a confirmation. Neither changes a
+// device, and only a signed release can be imported again.
 //
 // Widening rule: moving devices into a group is routine unless it
 // widens access. A change widens access when a device it adds to the target
