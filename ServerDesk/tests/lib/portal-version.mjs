@@ -4,8 +4,10 @@
 // "too old", the minimum of a manifest, and one source for every caller.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { comparePortalVersions, firstPortalVersion, minPortalVersionOf, portalBuild, portalTooOld, portalVersion } from '../../runtime/portal-version.mjs';
+import { serverDeskRoot } from '../support/paths.mjs';
 
 const at = value => portalBuild({ SERVERDESK_VERSION: value });
 
@@ -61,7 +63,7 @@ test('only a released portal below the minimum is too old; without the field the
 });
 
 test('the module uses no package and not package.json, and every caller of the version uses it', () => {
-  const read = file => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+  const read = file => readFileSync(path.join(serverDeskRoot, file), 'utf8');
   assert.deepEqual([...read('runtime/portal-version.mjs').matchAll(/^import .* from '([^']+)';$/gm)].map(match => match[1]), ['./release-version.mjs']);
   for (const file of ['runtime/usage-report.mjs', 'runtime/release-import.mjs', 'lib/server/devices/vulnerability-sync.ts']) {
     const source = read(file);

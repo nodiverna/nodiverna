@@ -137,10 +137,6 @@ export async function releaseEnvelopes(id:string):Promise<ReleaseEnvelopes&{rele
  return {release,path:release};
 }
 export async function releaseById(id:string):Promise<Release>{return (await releaseEnvelopes(id)).release;}
-/** Whether a planned update job carries a release that needs a newer portal now, by the manifest in its parameters. */
-export function updateJobPortalTooOld(parameters:unknown):boolean{
- try{return portalTooOld(minPortalVersionOf(JSON.parse((parameters as {manifest:string}).manifest)));}catch{return false;}
-}
 /**
  * Deactivates one release and cancels its planned updates. `changed` gives the
  * error when nothing was written because something changed meanwhile.

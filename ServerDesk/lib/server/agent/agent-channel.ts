@@ -19,7 +19,7 @@ import {PENDING_JOB_LIFETIME_MS} from '../../job-expiry';
 import {AGENT_ARG_NAME_PATTERN,AGENT_CODE_PATTERN,AGENT_MAX_ARGS,AGENT_MAX_ARG_LENGTH} from '../../agent-messages';
 import {commitAll,db,jsonPath,jsonText,sql,type Sql} from '../db';
 import {takeChannelSlot} from './agent-admission';
-import {updateJobPortalTooOld} from './releases';
+import {minPortalVersionOf,portalTooOld} from '../../../runtime/portal-version.mjs';
 import {canSql,can} from '../identity/policy/can';
 import {completeAgentUninstall,uninstallFailureAudit} from '../devices/device-lifecycle';
 import {AGENT_UNINSTALL_KIND,AGENT_UNINSTALL_STARTED,UNINSTALL_UNSUPPORTED_RESULT} from '../../offboarding';
@@ -58,6 +58,10 @@ export const agentChannelBody=z.object({
  transfers:z.array(z.object({id:z.guid(),state:z.enum(['active','completed','failed']),size:z.number().int().min(0).nullable().optional(),sha256:z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),message:z.string().max(1500).nullable().optional()})).max(10).default([]),
  drift:z.unknown().optional()
 });
+/** Whether a planned update carries a release that needs a newer portal now, by the manifest in its parameters. */
+function updateJobPortalTooOld(parameters:{manifest?:unknown}):boolean{
+ try{return portalTooOld(minPortalVersionOf(JSON.parse(String(parameters.manifest))));}catch{return false;}
+}
 // A pending agent-uninstall job that cannot be claimed: cancelled with its
 // reason and one device audit row. The device stays registered.
 async function cancelUninstall(jobId:string,serverId:string,reason:string,at:number){

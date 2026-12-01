@@ -113,7 +113,7 @@ test('the catalog lists a row only when it verifies and has a matching file row 
   await store(database, badSignature);
   const catalog = await app.releases();
   assert.deepEqual(catalog.map(item => item.version), ['4.12.0', '4.11.0']);
-  assert.deepEqual(Object.keys(catalog[0]).sort(), ['active', 'changelog', 'createdAt', 'dev', 'id', 'latest', 'manifest', 'sha256', 'signature', 'size', 'version'], 'no legacyForm');
+  assert.deepEqual(Object.keys(catalog[0]).sort(), ['active', 'changelog', 'createdAt', 'dev', 'id', 'latest', 'manifest', 'minPortalVersion', 'portalTooOld', 'sha256', 'signature', 'size', 'version'], 'no legacyForm');
   for (const item of [noFiles, missingPart, wrongSize, wrongHash, badSignature]) {
     await assert.rejects(app.releaseEnvelopes(item.id), { messageKey: 'apiError.release.notFound' }, item.version);
     await assert.rejects(app.releaseById(item.id), { messageKey: 'apiError.release.notFound' }, item.version);

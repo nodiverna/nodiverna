@@ -3,8 +3,8 @@ import { compareReleaseRank, isBaseVersion } from './release-version.mjs';
 // The version of this portal (docs/self-hosting.md, "Agent releases from
 // GitHub"). The one source is the environment variable SERVERDESK_VERSION, which
 // the image build sets from the vX.Y.Z tag (Dockerfile, scripts/app-release.mjs);
-// package.json has no release version. It is information about compatibility,
-// not a security check: whoever runs the container can change it.
+// package.json has no release version. It says which releases work with this
+// portal. It is not a security check: whoever runs the container can change it.
 // Plain JavaScript without packages: the sign and release jobs of the agent
 // workflow run it without a package install.
 
