@@ -1,13 +1,23 @@
 # Publishes the runtime image (linux/amd64) to ghcr.io/nodiverna/nodiverna and,
-# for patch and minor, tags the release and creates a GitHub release. It runs
-# only by hand, never for pull requests.
+# for patch and minor, signs the update package of the same files, tags the
+# release and creates a GitHub release with the package. It runs only by hand,
+# never for pull requests.
 # A run with release none pushes no release: on main it pushes edge and
 # sha-<sha7>, on dev it pushes dev and dev-<sha7>. The version of such an image
 # (label and SERVERDESK_VERSION) is edge-<sha7> or dev-<sha7>. Releases (patch
 # and minor) run only from main.
-# The publish job pushes with the GITHUB_TOKEN (packages: write). The workflow
-# needs no secret and no environment. After the first push, an organisation
-# owner sets the package visibility to public in the package settings.
+# The publish job pushes with the GITHUB_TOKEN (packages: write). The jobs
+# publish and release need no secret and no environment. After the first push,
+# an organisation owner sets the package visibility to public in the package
+# settings.
+# The update package (scripts/portal-release.mjs) is the /app tree of the image.
+# The order for patch and minor has no cycle: publish makes the archive from the
+# smoke-tested image, pushes the image, makes the archive again from the pushed
+# digest and compares the bytes. Only then sign writes the manifest, which names
+# the archive and the image digest. A run with none makes no package.
+# Only the job sign sees a key: it runs in the environment agent-signing (the
+# secret AGENT_RELEASE_SIGNING_KEY, with the owner as required reviewer, see
+# agent-release.yml). It runs no package install and no build tool.
 name: Docker image
 
 on:
@@ -96,6 +106,11 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # One time for both builds and the label: the image says when it was built.
+      - name: Set the build time
+        id: built
+        run: echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       # Build and test first, without any secret. The push below reuses the
       # amd64 layers from this build through the same Buildx builder, so both
       # builds get the same build-args.
@@ -110,6 +125,7 @@ jobs:
           tags: ${{ env.SMOKE_IMAGE }}
           build-args: |
             SERVERDESK_VERSION=${{ steps.plan.outputs.version }}
+            SERVERDESK_IMAGE_BUILT=${{ steps.built.outputs.time }}
 
       - name: Smoke test
         working-directory: ServerDesk
@@ -123,6 +139,17 @@ jobs:
             || { echo "::error::The smoke image has no SERVERDESK_VERSION=$VERSION."; exit 1; }
           label=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$SMOKE_IMAGE")
           [ "$label" = "$VERSION" ] || { echo "::error::The smoke image has the version label '$label', not '$VERSION'."; exit 1; }
+
+      # Before the push: a package that cannot be made stops the run before
+      # anything is published.
+      - name: Make the update package
+        if: steps.plan.outputs.release == 'true'
+        working-directory: ServerDesk
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          node scripts/portal-release.mjs package --image "$SMOKE_IMAGE" --version "$VERSION" --out "$RUNNER_TEMP/portal-package"
+          node scripts/portal-release.mjs digests --dir "$RUNNER_TEMP/portal-package" --version "$VERSION"
 
       - name: Image tags
         id: meta
@@ -139,9 +166,11 @@ jobs:
             type=sha,prefix=sha-,format=short,enable=${{ steps.plan.outputs.channel == 'edge' }}
             type=raw,value=dev,enable=${{ steps.plan.outputs.channel == 'dev' }}
             type=raw,value=${{ steps.plan.outputs.version }},enable=${{ steps.plan.outputs.channel == 'dev' }}
-          # Keeps the version label of the Dockerfile (also edge-<sha7> or dev-<sha7>) instead of the first image tag.
+          # Keeps the two labels of the Dockerfile: the version (also edge-<sha7> or dev-<sha7>)
+          # instead of the first image tag, and the build time of this run.
           labels: |
             org.opencontainers.image.version=${{ steps.plan.outputs.version }}
+            org.opencontainers.image.created=${{ steps.built.outputs.time }}
 
       - name: Log in to the GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -154,6 +183,7 @@ jobs:
       # now, but the arm64 image has no smoke test yet (pipeline smoke runs on
       # amd64). Add it back together with an arm64 smoke test.
       - name: Build and push
+        id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ServerDesk
@@ -164,24 +194,153 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             SERVERDESK_VERSION=${{ steps.plan.outputs.version }}
+            SERVERDESK_IMAGE_BUILT=${{ steps.built.outputs.time }}
 
-  # Runs only after the image is in the registry. The tag is the source of the
-  # version; the CI never commits. A failed run here can use "Re-run failed jobs".
-  release:
+      # The package again, from the digest that the push reported. Different bytes
+      # stop the run. Then the image name and the digest go into
+      # portal-artifact.json, which the job sign reads.
+      - name: Bind the update package to the pushed image
+        if: steps.plan.outputs.release == 'true'
+        working-directory: ServerDesk
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          node scripts/portal-release.mjs package --image "$IMAGE@$DIGEST" --version "$VERSION" --out "$RUNNER_TEMP/portal-package-again"
+          node scripts/portal-release.mjs bind --dir "$RUNNER_TEMP/portal-package" --again "$RUNNER_TEMP/portal-package-again" \
+            --version "$VERSION" --image "$IMAGE" --digest "$DIGEST"
+
+      # upload-artifact stores the files of one folder relative to it: the
+      # artifact root holds portal-artifact.json and the archive.
+      - name: Upload the update package
+        if: steps.plan.outputs.release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-build
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/portal-package
+
+  # Waits for the approval of the agent-signing environment. Only Node and the
+  # scripts of the checkout run here: no package install and no build tool. The
+  # build artifact never overwrites a file of the checkout.
+  sign:
     needs: publish
-    if: needs.publish.outputs.release == 'true'
+    if: needs.publish.outputs.release == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    environment: agent-signing
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.publish.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      # Outside the checkout: the publish job runs third-party code, so its artifact
+      # could hold any file, also a replacement for a script of the checkout.
+      - name: Download the update package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: portal-build
+          path: ${{ runner.temp }}/portal-build
+
+      # Copies only the two expected files of this version and refuses links and
+      # any other entry. The approver compares the values in the job summaries.
+      - name: Copy the expected build files
+        working-directory: ServerDesk
+        run: node scripts/portal-release.mjs stage --dir "$RUNNER_TEMP/portal-build" --version "$VERSION"
+
+      # This job asks the registry itself: the tag X.Y.Z must have exactly the
+      # image name and the digest of the artifact. Every other answer stops here.
+      - name: Check the image digest in the registry
+        working-directory: ServerDesk
+        env:
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: node scripts/portal-release.mjs image-digest --image "$IMAGE" --version "$VERSION" --check
+
+      # The only step with the key. The key file is readable only by the runner
+      # user and is removed when the step ends, also on an error.
+      - name: Sign the release record
+        working-directory: ServerDesk
+        env:
+          RELEASE_KEY: ${{ secrets.AGENT_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_KEY" ]; then
+            echo "::error::The secret AGENT_RELEASE_SIGNING_KEY of the environment agent-signing is empty."
+            exit 1
+          fi
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/portal-release-key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$RELEASE_KEY" > "$KEY_FILE"
+          unset RELEASE_KEY
+          SERVERDESK_RELEASE_KEY_FILE="$KEY_FILE" node scripts/sign-portal-release.mjs "$VERSION"
+
+      - name: Collect the release assets
+        working-directory: ServerDesk
+        run: |
+          node scripts/portal-release.mjs assets --out "$RUNNER_TEMP/portal-release" --version "$VERSION"
+          node scripts/portal-release.mjs verify --dir "$RUNNER_TEMP/portal-release" --version "$VERSION" --require-image
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-release
+          if-no-files-found: error
+          retention-days: 7
+          path: ${{ runner.temp }}/portal-release
+
+  # Runs only after the image is in the registry and the package is signed. It
+  # checks the package with the pinned key before it changes anything. The tag is
+  # the source of the version; the CI never commits. A failed run here can use
+  # "Re-run failed jobs".
+  release:
+    needs: [publish, sign]
+    if: needs.publish.outputs.release == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       SHA: ${{ github.sha }}
+      VERSION: ${{ needs.publish.outputs.version }}
       TAG: ${{ needs.publish.outputs.tag }}
       PREVIOUS_TAG: ${{ needs.publish.outputs.previous_tag }}
       NOTES: ${{ needs.publish.outputs.notes }}
     steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Download the release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: portal-release
+          path: ${{ runner.temp }}/portal-release
+
+      - name: Verify the release assets
+        working-directory: ServerDesk
+        run: node scripts/portal-release.mjs verify --dir "$RUNNER_TEMP/portal-release" --version "$VERSION" --require-image
+
       # Atomic through the refs API: an existing tag on this commit is a re-run,
       # an existing tag on another commit stops the job.
       - name: Create the tag
@@ -198,14 +357,27 @@ jobs:
           fi
           echo "The tag $TAG already points to $SHA."
 
+      # A draft first, published after the upload: a release is never visible
+      # without its package. A re-run completes a draft and leaves a published
+      # release as it is.
       - name: Create the GitHub release
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "The release $TAG exists already."
-            exit 0
+          cd "$RUNNER_TEMP/portal-release"
+          ARCHIVE="ServerDesk-Portal-$VERSION-linux-x64.tar.gz"
+          RECORD="ServerDesk-Portal-$VERSION-release.json"
+          if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2> /dev/null); then
+            if [ "$draft" != "true" ]; then
+              echo "The release $TAG is published already. Nothing changed."
+              exit 0
+            fi
+            echo "Completing the draft release $TAG."
+            gh release upload "$TAG" "$ARCHIVE" "$RECORD" --clobber
+          else
+            set -- --verify-tag --draft --title "$TAG" --generate-notes --notes "$NOTES"
+            if [ -n "$PREVIOUS_TAG" ]; then
+              set -- "$@" --notes-start-tag "$PREVIOUS_TAG"
+            fi
+            gh release create "$TAG" "$ARCHIVE" "$RECORD" "$@"
           fi
-          set -- --verify-tag --title "$TAG" --generate-notes --notes "$NOTES"
-          if [ -n "$PREVIOUS_TAG" ]; then
-            set -- "$@" --notes-start-tag "$PREVIOUS_TAG"
-          fi
-          gh release create "$TAG" "$@"
+          gh release edit "$TAG" --draft=false --latest
+          echo "Published the release $TAG."

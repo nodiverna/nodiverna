@@ -110,38 +110,66 @@ const manifestTypes = [
   'application/vnd.docker.distribution.manifest.v2+json',
 ].join(', ');
 
+/** An error of a registry request that already has its full message. */
+class RegistryError extends Error {}
+const registryFailure = (image, version) => reason => new RegistryError(`Cannot check the registry for ${image}:${version} (${reason}).`);
+
 /**
- * Stops a release whose version the registry has already. GHCR: a pull token
- * (HTTP Basic with REGISTRY_USERNAME and REGISTRY_TOKEN when both are set,
- * anonymous otherwise), then HEAD on the manifest. Docker Hub: the anonymous API.
- * Every failure fails closed, and no message contains the token.
+ * Asks GHCR for the manifest of one tag: a pull token (HTTP Basic with
+ * REGISTRY_USERNAME and REGISTRY_TOKEN when both are set, anonymous otherwise),
+ * then HEAD on the manifest. No message contains the token.
+ */
+async function ghcrManifest({ image, version }, { env, fetch: request, options, fail }) {
+  const { owner, repository } = parseImage(image);
+  const headers = {};
+  if (env.REGISTRY_USERNAME && env.REGISTRY_TOKEN) headers.Authorization = `Basic ${Buffer.from(`${env.REGISTRY_USERNAME}:${env.REGISTRY_TOKEN}`).toString('base64')}`;
+  const tokenResponse = await request(`https://ghcr.io/token?service=ghcr.io&scope=repository:${owner}/${repository}:pull`, { ...options, headers });
+  if (tokenResponse.status !== 200) throw fail(`token request HTTP ${tokenResponse.status}`);
+  let body;
+  try { body = await tokenResponse.json(); } catch { throw fail('the token answer is not JSON'); }
+  const token = body?.token;
+  if (typeof token !== 'string' || !token) throw fail('the token answer has no token');
+  return request(registryTagUrl(image, version), { ...options, method: 'HEAD', headers: { Authorization: `Bearer ${token}`, Accept: manifestTypes } });
+}
+
+/**
+ * Stops a release whose version the registry has already. GHCR: ghcrManifest.
+ * Docker Hub: the anonymous API. Every failure fails closed.
  */
 export async function checkRegistry({ image, version }, { env = process.env, fetch: request = fetch, log = console.log } = {}) {
-  const url = registryTagUrl(image, version);
-  const { registry, owner, repository } = parseImage(image);
+  const url = registryTagUrl(image, version), fail = registryFailure(image, version);
   const options = { redirect: 'error', signal: AbortSignal.timeout(30_000) };
-  const fail = reason => new Error(`Cannot check the registry for ${image}:${version} (${reason}).`);
   let status;
   try {
-    if (registry === 'ghcr.io') {
-      const headers = {};
-      if (env.REGISTRY_USERNAME && env.REGISTRY_TOKEN) headers.Authorization = `Basic ${Buffer.from(`${env.REGISTRY_USERNAME}:${env.REGISTRY_TOKEN}`).toString('base64')}`;
-      const tokenResponse = await request(`https://ghcr.io/token?service=ghcr.io&scope=repository:${owner}/${repository}:pull`, { ...options, headers });
-      if (tokenResponse.status !== 200) throw fail(`token request HTTP ${tokenResponse.status}`);
-      let body;
-      try { body = await tokenResponse.json(); } catch { throw fail('the token answer is not JSON'); }
-      const token = body?.token;
-      if (typeof token !== 'string' || !token) throw fail('the token answer has no token');
-      status = (await request(url, { ...options, method: 'HEAD', headers: { Authorization: `Bearer ${token}`, Accept: manifestTypes } })).status;
-    } else {
-      status = (await request(url, options)).status;
-    }
+    status = (parseImage(image).registry === 'ghcr.io' ? await ghcrManifest({ image, version }, { env, fetch: request, options, fail }) : await request(url, options)).status;
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Cannot check the registry for ')) throw error;
+    if (error instanceof RegistryError) throw error;
     throw fail(error instanceof Error ? error.message : String(error));
   }
   registryTagCheck(status, image, version);
   log(`The registry has no ${image}:${version} yet.`);
+}
+
+/**
+ * The digest that GHCR has for the tag: `docker pull <image>@<digest>` gets the
+ * same image. Any answer except 200 with a digest fails.
+ * @returns {Promise<string>} sha256:<64 hex characters>
+ */
+export async function registryDigest({ image, version }, { env = process.env, fetch: request = fetch } = {}) {
+  const fail = registryFailure(image, version);
+  registryTagUrl(image, version);
+  if (parseImage(image).registry !== 'ghcr.io') throw fail('only ghcr.io gives a digest here');
+  let response;
+  try {
+    response = await ghcrManifest({ image, version }, { env, fetch: request, options: { redirect: 'error', signal: AbortSignal.timeout(30_000) }, fail });
+  } catch (error) {
+    if (error instanceof RegistryError) throw error;
+    throw fail(error instanceof Error ? error.message : String(error));
+  }
+  if (response.status !== 200) throw fail(`HTTP ${response.status}`);
+  const digest = response.headers.get('docker-content-digest');
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest ?? '')) throw fail('the answer has no digest');
+  return digest;
 }
 
 // CLI: node scripts/app-release.mjs plan --bump <patch|minor|none> [--image <name>]

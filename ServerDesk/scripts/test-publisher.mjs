@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
+import { archiveImage, migrationsOf, recordText, signPortalRecord, writePortalPackage } from './portal-release.mjs';
 import { agentReleaseFiles, agentReleasePartEntries, agentReleasePartSize, verifyAgentRelease } from '../runtime/agent-release-verify.mjs';
+import { portalPackageFiles } from '../runtime/portal-package-verify.mjs';
 import { isBaseVersion } from '../runtime/release-version.mjs';
 
 // A throwaway test publisher for the signed update path. It never changes the
@@ -25,12 +27,17 @@ import { isBaseVersion } from '../runtime/release-version.mjs';
 //                          selfhost.mjs import-release on a portal pinned to that key.
 //                          The minimum portal version goes into the manifest as given,
 //                          also 0.1.0; without the option the manifest has no such field.
-// Both commands refuse a key file below a .data/ directory and a key whose
+//   portal-package --key <file> --version X.Y.Z --out <dir> (--image <ref> | --tree <dir>)
+//                          writes an update package (archive and record) signed with
+//                          the key, for the store of a portal image that is pinned to it.
+//                          The archive is the /app tree of the image, or the files
+//                          of the folder <dir>. The manifest names no image.
+// All commands refuse a key file below a .data/ directory and a key whose
 // public key is the production publisher, so the production key
 // (.data/release-private.pem) cannot be used by mistake.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>] [--min-portal-version X.Y.Z]';
+const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>] [--min-portal-version X.Y.Z] | portal-package --key <file> --version X.Y.Z --out <dir> (--image <ref> | --tree <dir>)';
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export const testPublisherWarning = 'This tree now trusts a test publisher. Never commit it.';
 /** The default EXE size: one byte over 20 MiB, so the EXE has two parts. */
@@ -164,10 +171,91 @@ export function writeTestRelease({ key, out, version, exeSize = defaultExeSize, 
   return { version: release, id: record.id, directory: path.resolve(out), files: names };
 }
 
-function cli(argv) {
-  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { key: { type: 'string' }, out: { type: 'string' }, version: { type: 'string' }, 'exe-size': { type: 'string' }, 'min-portal-version': { type: 'string' } } });
+/** One tar header block (GNU format, like the tar of the image). */
+function tarHeader({ name, mode, size, type, link = '' }) {
+  const block = Buffer.alloc(512), octal = (value, length) => value.toString(8).padStart(length - 1, '0') + '\0';
+  block.write(name, 0, 100, 'utf8');
+  block.write(octal(mode, 8) + octal(0, 8) + octal(0, 8) + octal(size, 12) + octal(0, 12) + ' '.repeat(8) + type, 100, 'latin1');
+  block.write(link, 157, 100, 'utf8');
+  block.write('ustar  \0', 257, 'latin1');
+  block.write(octal(block.reduce((sum, byte) => sum + byte, 0), 7) + ' ', 148, 'latin1');
+  return block;
+}
+
+/** The entries of one name: a name or link target above 99 bytes gets its own entry first. */
+function tarEntry({ name, link = '', content = Buffer.alloc(0), ...rest }) {
+  const padded = bytes => Buffer.concat([bytes, Buffer.alloc((512 - bytes.length % 512) % 512)]);
+  const long = (text, type) => {
+    const bytes = Buffer.from(text + '\0', 'utf8');
+    return bytes.length > 100 ? [tarHeader({ name: '././@LongLink', mode: 0o644, size: bytes.length, type }), padded(bytes)] : [];
+  };
+  return [...long(name, 'L'), ...long(link, 'K'), tarHeader({ name, link, size: content.length, ...rest }), padded(content)];
+}
+
+/**
+ * The gzipped tar of a folder, written with Node built-ins only, so it works on
+ * every system: sorted names, fixed times and owner, the same bytes for the
+ * same files. A file is executable when its owner may run it.
+ */
+export function treeArchive(tree) {
+  const entries = [];
+  const walk = (directory, prefix) => {
+    entries.push(...tarEntry({ name: `${prefix}/`, mode: 0o755, type: '5' }));
+    for (const name of readdirSync(directory).sort()) {
+      const file = path.join(directory, name), entry = lstatSync(file), target = `${prefix}/${name}`;
+      if (entry.isSymbolicLink()) entries.push(...tarEntry({ name: target, link: readlinkSync(file).replaceAll('\\', '/'), mode: 0o777, type: '2' }));
+      else if (entry.isDirectory()) walk(file, target);
+      else if (entry.isFile()) entries.push(...tarEntry({ name: target, mode: entry.mode & 0o100 ? 0o755 : 0o644, type: '0', content: readFileSync(file) }));
+      else throw new TestPublisherError(`${file} is not a file, a folder or a link.`);
+    }
+  };
+  walk(tree, '.');
+  return gzipSync(Buffer.concat([...entries, Buffer.alloc(1024)]), { level: 9 });
+}
+
+/** The archive of a folder and its facts, in the place of archiveImage. */
+function archiveTree(tree, file) {
+  let base;
+  try { base = JSON.parse(readFileSync(path.join(tree, 'runtime', 'base-level.json'), 'utf8')); } catch { throw new TestPublisherError(`${tree} has no valid runtime/base-level.json.`); }
+  let migrations;
+  try { migrations = migrationsOf(readdirSync(path.join(tree, 'drizzle'))); } catch { throw new TestPublisherError(`${tree} has no migration in drizzle/.`); }
+  writeFileSync(file, treeArchive(tree), { flag: 'wx' });
+  return { node: base.node, baseLevel: base.baseLevel, migrations };
+}
+
+/**
+ * portal-package: the archive and the record of one update package in `out`,
+ * signed with the key and checked against its own public key. The manifest
+ * names no image, because no published image belongs to it.
+ * @returns {Promise<{ version: string, directory: string, files: { archive: string, record: string } }>}
+ */
+export async function writeTestPortalPackage({ key, out, version, image, tree, now = Date.now(), productionFingerprint = productionPublisherFingerprint }) {
+  const file = assertTestKeyPath(key);
+  if (!existsSync(file)) throw new TestPublisherError(`${file} does not exist. Create it with: node scripts/test-publisher.mjs pin --key ${key}`);
+  const privateKey = readKey(file);
+  assertNotProductionKey(key, privateKey, productionFingerprint);
+  if (!out || !version || !image === !tree) throw new TestPublisherError(usage);
+  if (!isBaseVersion(version)) throw new TestPublisherError(`The version "${version}" must be X.Y.Z.`);
+  const work = path.join(out, '.package'), names = portalPackageFiles(version);
+  for (const name of [...Object.values(names), '.package']) if (existsSync(path.join(out, name))) throw new TestPublisherError(`${path.join(out, name)} exists already. Use an empty folder.`);
+  try {
+    const artifact = await writePortalPackage({ version, out: work, archive: target => image ? archiveImage(image, target) : archiveTree(tree, target) });
+    const record = signPortalRecord({ artifact, image: null, createdAt: now, privateKey, publicKeyPem: crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }) });
+    renameSync(path.join(work, names.archive), path.join(out, names.archive));
+    writeFileSync(path.join(out, names.record), recordText(record));
+  } finally { rmSync(work, { recursive: true, force: true }); }
+  return { version, directory: path.resolve(out), files: names };
+}
+
+async function cli(argv) {
+  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { key: { type: 'string' }, out: { type: 'string' }, version: { type: 'string' }, image: { type: 'string' }, tree: { type: 'string' }, 'exe-size': { type: 'string' }, 'min-portal-version': { type: 'string' } } });
   const [command, ...rest] = positionals;
   if (rest.length || !values.key) throw new TestPublisherError(usage);
+  if (command === 'portal-package' && values['exe-size'] === undefined && values['min-portal-version'] === undefined) {
+    console.log(JSON.stringify(await writeTestPortalPackage({ key: values.key, out: values.out, version: values.version, image: values.image, tree: values.tree })));
+    return;
+  }
+  if (values.image !== undefined || values.tree !== undefined) throw new TestPublisherError(usage);
   if (command === 'pin' && !values.out && !values.version && !values['exe-size'] && values['min-portal-version'] === undefined) {
     const fingerprint = pinTestPublisher({ key: values.key });
     console.log(`Test publisher public-key SHA-256: ${fingerprint}`);
@@ -184,7 +272,7 @@ function cli(argv) {
 
 const direct = process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 if (direct) {
-  try { cli(process.argv.slice(2)); } catch (error) {
+  try { await cli(process.argv.slice(2)); } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   }

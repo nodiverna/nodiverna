@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { checkRegistry, latestReleaseTag, planRelease, registryTagCheck, registryTagUrl, releaseNotesHeader } from '../../scripts/app-release.mjs';
+import { appArguments } from '../../runtime/launcher/child.mjs';
+import { imageRunDirectory } from '../../runtime/launcher/extract.mjs';
 import { serverDeskRoot, repositoryRoot } from '../support/paths.mjs';
 
 // App versioning: the next SemVer from the vX.Y.Z tags, the release
@@ -282,8 +284,25 @@ test('the runtime stage gets the version as ENV and OCI label, the build stage d
   assert.ok(runtime.includes('ENV SERVERDESK_VERSION=$SERVERDESK_VERSION'));
   assert.ok(runtime.includes('LABEL org.opencontainers.image.version=$SERVERDESK_VERSION'));
   assert.ok(runtime.indexOf('ARG SERVERDESK_VERSION=dev') < runtime.indexOf('ENV SERVERDESK_VERSION=$SERVERDESK_VERSION'));
-  for (const name of ['dependencies', 'development', 'build']) assert.doesNotMatch(stages[name], /SERVERDESK_VERSION/, name);
-  assert.doesNotMatch(dockerfile.slice(0, dockerfile.indexOf('FROM ')), /SERVERDESK_VERSION/, 'no global ARG');
+  // The build time: empty by default, as ENV and OCI label, after every COPY, so it changes no layer of /app.
+  const built = ['ARG SERVERDESK_IMAGE_BUILT=', 'ENV SERVERDESK_IMAGE_BUILT=$SERVERDESK_IMAGE_BUILT', 'LABEL org.opencontainers.image.created=$SERVERDESK_IMAGE_BUILT'].map(line => runtime.indexOf(line));
+  assert.ok(built[0] > runtime.findLastIndex(line => /^(?:COPY|RUN) /.test(line)) && built[0] < built[1] && built[1] < built[2], String(built));
+  for (const name of ['base', 'dependencies', 'development', 'build']) assert.doesNotMatch(stages[name], /SERVERDESK_VERSION|SERVERDESK_IMAGE_BUILT|image\.created/, name);
+  assert.doesNotMatch(dockerfile.slice(0, dockerfile.indexOf('FROM ')), /^ARG /m, 'no global ARG');
+});
+
+test('the image starts the launcher, with the store on the data volume and a run directory outside it', async () => {
+  const dockerfile = (await readFile(path.join(root, 'Dockerfile'), 'utf8')).replaceAll('\r\n', '\n');
+  const stages = Object.fromEntries(dockerfile.split(/^(?=FROM )/m).filter(stage => stage.startsWith('FROM ')).map(stage => [stage.match(/ AS (\S+)/)[1], stage]));
+  assert.deepEqual(stages.runtime.split('\n').filter(line => /^(?:CMD|ENTRYPOINT|USER|VOLUME)/.test(line)), ['USER node', 'VOLUME ["/data"]', 'CMD ["node", "runtime/launcher/main.mjs"]']);
+  assert.match(stages.runtime, /^ENV (?:.*\\\n)*.*\bPORTAL_UPDATE_DIRECTORY=\/data\/portal$/m);
+  assert.ok(stages.runtime.includes(`RUN install -d -o node -g node -m 700 ${imageRunDirectory}\n`), 'node owns the run directory');
+  assert.ok(!`${imageRunDirectory}/`.startsWith('/data/') && imageRunDirectory.startsWith('/'), 'it is not on the data volume');
+  assert.match(stages.runtime, /^HEALTHCHECK [^\n]*--start-period=60s /m, 'the start period covers the extraction');
+  // The launcher starts the app with the command that the image had before. Nothing else uses the launcher.
+  assert.deepEqual(appArguments, ['--import', './runtime/startup.mjs', 'server.js']);
+  assert.doesNotMatch(stages.development, /launcher/);
+  for (const file of ['scripts/start.mjs', 'compose.dev.yaml', 'package.json']) assert.doesNotMatch(await readFile(path.join(root, file), 'utf8'), /launcher\//, file);
 });
 
 test('the root README header has the title and the workflow badge, and the docs link the GitHub releases', async () => {

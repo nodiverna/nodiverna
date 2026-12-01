@@ -19,7 +19,7 @@ import { sourceDatabase } from '../support/source-database.mjs';
 import { serverDeskRoot } from '../support/paths.mjs';
 
 const root = serverDeskRoot;
-const tree = ['scripts/test-publisher.mjs', 'scripts/package-agent-v3.mjs', 'runtime/agent-release-verify.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs', 'lib/release-publisher.json',
+const tree = ['scripts/test-publisher.mjs', 'scripts/portal-release.mjs', 'scripts/app-release.mjs', 'scripts/package-agent-v3.mjs', 'runtime/portal-package-verify.mjs', 'runtime/agent-release-verify.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs', 'lib/release-publisher.json',
   'agent/v3/Install-ServerDesk-V3.template.ps1', 'agent/v3/release-public.pem', 'agent/v3/ServerDesk.Agent.csproj', 'agent/Uninstall-ServerDesk.ps1', 'agent/package-v3.ts', 'public/Bootstrap-ServerDesk-V3.ps1'];
 const point = pem => { const jwk = crypto.createPublicKey(pem).export({ format: 'jwk' }); return Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')]).toString('base64'); };
 
@@ -127,8 +127,9 @@ test('both commands refuse a key below .data/ and wrong arguments', () => copy(a
   assert.equal(existsSync(path.join(directory, 'other')), false, 'no key is created below .data/');
   assert.equal(existsSync(path.join(directory, 'out')), false);
   assert.equal(await readFile(path.join(copyRoot, 'lib', 'release-publisher.json'), 'utf8'), before, 'the pin stays');
-  const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>] [--min-portal-version X.Y.Z]';
-  for (const args of [[], ['pin'], ['pin', '--key', path.join(directory, 'k.pem'), '--min-portal-version', '0.2.0'], ['release', '--key', path.join(directory, 'k.pem')], ['publish', '--key', path.join(directory, 'k.pem')]]) {
+  const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>] [--min-portal-version X.Y.Z] | portal-package --key <file> --version X.Y.Z --out <dir> (--image <ref> | --tree <dir>)';
+  for (const args of [[], ['pin'], ['pin', '--key', path.join(directory, 'k.pem'), '--min-portal-version', '0.2.0'], ['release', '--key', path.join(directory, 'k.pem')], ['publish', '--key', path.join(directory, 'k.pem')],
+    ['pin', '--key', path.join(directory, 'k.pem'), '--tree', directory], ['release', '--key', path.join(directory, 'k.pem'), '--out', directory, '--image', 'x']]) {
     const failed = cli(args);
     assert.deepEqual([failed.status, failed.stderr.trim()], [1, usage], args.join(' '));
   }

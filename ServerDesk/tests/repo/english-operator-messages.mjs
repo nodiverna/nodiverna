@@ -10,6 +10,8 @@ import path from 'node:path';
 
 const operatorFiles = [
   'scripts/selfhost.mjs', 'scripts/copy-tree.mjs', 'scripts/check-node-modules-links.mjs',
+  'scripts/portal-release.mjs', 'scripts/sign-portal-release.mjs', 'runtime/portal-package-verify.mjs', 'runtime/base-level.json',
+  ...fs.readdirSync('runtime/launcher').map(name => `runtime/launcher/${name}`),
   'runtime/secret-keyring.mjs', 'runtime/maintenance.mjs', 'runtime/maintenance-scheduler.mjs', 'agent/v3/Install-ServerDesk-V3.template.ps1', 'agent/Uninstall-ServerDesk.ps1',
 ];
 // The only allowed match: the Owner role description in selfhost.mjs.

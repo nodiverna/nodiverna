@@ -1,0 +1,6 @@
+{
+  "comment": "The base level of the image. Increase baseLevel when a package built from this commit cannot run on the previous image (new Node.js major version, a new system package that the app needs); else only update the hash. baseStageSha256 is the SHA-256 of the text of the stage base in the Dockerfile with LF line endings (tests/repo/portal-base-level.mjs).",
+  "baseLevel": 1,
+  "node": "22",
+  "baseStageSha256": "9957f857c177c3057577ec30efea25c95bb5aa5bc87766ef44cc5dda0152050c"
+}
