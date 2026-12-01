@@ -976,3 +976,16 @@ for (const way of ['github', 'folder']) {
     }
   }));
 }
+
+test('a folder import that meets an import request during a check keeps its row: the check writes no releaseMissing', () => fixture(async ({ database, storage, directory, check, importRow }) => {
+  const { remove } = libraries(storage);
+  await keepLatest({ database, storage, directory });
+  const release = buildRelease('4.12.1'), folder = await writeFolder(directory, 'release', release);
+  await importRelease(database, { directory: folder, storage, publicKeyPem });
+  await remove('agent', release.record.id);
+  await request(database, release.tag);
+  // The check has read the request; the folder import commits while the list is read, which does not have the tag.
+  const gh = github({ list: async () => { await importRelease(database, { directory: folder, storage, publicKeyPem }); return Response.json([]); } });
+  assert.deepEqual(await check(gh), { status: 'ok', imported: 0, present: 0, failed: 0, removedChunks: 0 });
+  assert.deepEqual([await reason(importRow, release.tag), (await importRow(release.tag)).release_id, await deletions(database)], [['imported', null], release.record.id, []]);
+}));

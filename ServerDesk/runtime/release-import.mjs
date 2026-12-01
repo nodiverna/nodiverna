@@ -442,13 +442,17 @@ const clearDeletion = (tx, tag) => tx.exec(sql`DELETE FROM release_deletions WHE
 /**
  * The failed import row; the deletion record stays. In a check a permanent
  * reason also clears the import request of the tag; after any other reason the
- * request stays for the next check.
+ * request stays for the next check. releaseMissing answers an import request:
+ * when a folder import met the request during the check, it returns false
+ * without a write, so the row of that import stays.
  */
 async function writeFailure(database, holder, row) {
-  await database.transaction(async tx => {
+  return database.transaction(async tx => {
     await assertWritable(tx, holder, row.tag);
+    if (row.reason === 'releaseMissing' && !await tx.one(sql`SELECT tag FROM release_deletions WHERE tag=${row.tag} AND reimport_requested_at IS NOT NULL`)) return false;
     await writeImportRow(tx, { ...row, status: 'failed' });
     if (holder && permanentReleaseFailures.has(row.reason)) await tx.exec(sql`UPDATE release_deletions SET reimport_requested_at=NULL WHERE tag=${row.tag}`);
+    return true;
   });
 }
 
@@ -645,14 +649,15 @@ async function checkGithubRelease(database, context, candidate, requested) {
 
 /**
  * The failed row of one tag of a check: 'failed', or 'skipped' when the release
- * was deleted meanwhile. LeaseLost propagates: it is never recorded as a failure.
+ * was deleted or a folder import met its import request meanwhile. LeaseLost propagates: it is never recorded as a failure.
  */
 async function checkFailed(database, { holder, clock }, row) {
-  try { await writeFailure(database, holder, { ...row, source: 'github', attemptedAt: clock() }); } catch (error) {
+  try {
+    return await writeFailure(database, holder, { ...row, source: 'github', attemptedAt: clock() }) ? 'failed' : 'skipped';
+  } catch (error) {
     if (error instanceof ReleaseDeleted) return 'skipped';
     throw error;
   }
-  return 'failed';
 }
 
 /**

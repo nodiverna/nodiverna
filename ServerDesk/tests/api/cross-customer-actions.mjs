@@ -38,12 +38,13 @@ try{
  const v3={maintenanceBusy:async()=>false,modern:device=>JSON.parse(device.snapshot||'{}'),windowsPath:path=>String(path),CHUNK_SIZE:262144,MAX_TRANSFER:1<<30,securityFile:()=>false,bucket:()=>({})};
  const management={operations:{refresh:{readOnly:true,label:'Aktualisieren',schema:{safeParse:value=>({success:true,data:value})}}},safeTarget:()=>''};
  const releaseId=uuid(),release={id:releaseId,version:'4.6.0',manifest:'fixture',signature:'fixture'};
+ const releases={releases:async()=>[],releaseEnvelopes:async()=>({release,path:release}),verifiedRelease:()=>release,disableRelease:async()=>({}),checkedReleases:async()=>[],clearBootstrapRelease:()=>{}};
  const imports={'../context':server,'./context':server,'../../context':server,'@/lib/server/context':server,'./local-auth':localAuth,'../identity/mfa':mfa,'./mfa':mfa,'@/lib/server/identity/mfa':mfa,'./agent-protocol':v3,'../agent/agent-protocol':v3,'@/lib/server/agent/agent-protocol':v3,'./management':management,'../../management':management,'@/lib/management':management,'../agent/agent-crypto':{sealAgentSecrets:async()=>({})},'@/lib/server/agent/agent-crypto':{sealAgentSecrets:async()=>({})},
   '@/agent/package-v3':{installerV3:()=>'',registrationV3:()=>''},
   '@/lib/server/agent/agent-dispatch':{dispatchSigner:()=>({publicKey:'fixture-job-key'}),JOB_SIGNING_KEY_MISSING:'missing'},
   '@/lib/diagnostics':{diagnosticDefinitions:{},diagnosticSecurityAccess:()=>false,isDiagnosticKind:()=>false},'@/lib/file-operations':{fileSecurityAccess:()=>false},
   '@/lib/server/devices/device-lifecycle':{removeDevice:async()=>({}),removeDevices:async()=>({}),sweepRemovedTransfers:async()=>{}},'@/lib/server/devices/rdp':{sweepRdp:async()=>{}},
-  '@/lib/server/agent/releases':{releases:async()=>[],releaseEnvelopes:async()=>({release,path:release}),verifiedRelease:()=>release,retireRelease:async()=>({})}};
+  '@/lib/server/agent/releases':releases,'./releases':releases,'../../release-publisher.json':{default:{publicKey:''}}};
  const load=sourceLoader();
  const routes=loader=>({runbooks:loader('app/api/runbooks/route.ts'),releases:loader('app/api/releases/route.ts'),desired:loader('app/api/desired-state/route.ts')});
  const access=load('lib/server/identity/access.ts',imports),rbac=load('lib/server/identity/rbac.ts',imports),runbooks=load('lib/server/automation/runbooks.ts',imports),crossCustomer=load('lib/server/identity/cross-customer.ts',imports);
@@ -53,6 +54,8 @@ try{
  // The runs that existed before the action; target() names the one it started.
  let seenRuns=new Set();
  const insert=(table,row)=>insertRow(d,table,row);
+ // Every agent update job requires its stored release row.
+ await insert('agent_releases',{...release,sha256:'a'.repeat(64),size:1,created_at:time});
  await insert('customers',{id:customerB,name:'Kunde B',created_at:time,updated_at:time});
  const snapshot=JSON.stringify({protocolVersion:3,agentCapabilities:['runbook-step','refresh','agent-update','release-paths'],mode:'Management',os:'Windows Server 2022',agentVersion:'4.3.0'});
  const dA1=uuid(),dA2=uuid(),dB1=uuid();

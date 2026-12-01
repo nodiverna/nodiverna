@@ -43,6 +43,8 @@ export function sourceLoader() {
         // same file in the domain modules that hold the former route code.
         const alias = '@/' + path.relative(path.resolve('.'), target).split(path.sep).join('/').replace(/[.](?:ts|mts|tsx)$/, '').replace(/[/]index$/, '');
         if (routeModules.has(path.relative(path.resolve('.'), absolute).split(path.sep).join('/')) && Object.hasOwn(imports, alias)) return imports[alias];
+        // A JSON module has a default export, as in the build.
+        if (target.endsWith('.json')) return { default: require(target) };
         return /\.(?:ts|mts)$/.test(target) ? load(target, imports) : require(target);
       }
       if (name === 'cloudflare:workers') return require('../../runtime/env.mjs');
