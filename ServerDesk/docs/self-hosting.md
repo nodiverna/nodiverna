@@ -12,7 +12,7 @@ There is **one build and one unchanged production OCI image**. Compose and Azure
 | NAS / small server of your own | one Node replica, Caddy with HTTPS | PostgreSQL 17 container (Compose service `db`) | `/data/objects` |
 | Azure Container Apps with scaling | the same image, many replicas | Azure Database for PostgreSQL Flexible Server 17 | Azure Blob Storage |
 
-The production container runs as UID/GID 1000 and listens on the internal port 3000. It needs write access only to the persistent data directory. The container receives the secrets only at the start. The start validates the origin and the secrets. Database migrations are separate commands on purpose.
+The production container runs as UID/GID 1000 and listens on the internal port 3000. It needs write access only to the persistent data directory and, for [update packages](#update-packages), to `/var/lib/nodiverna/run` in the container. The container receives the secrets only at the start. The start validates the origin and the secrets. Database migrations are separate commands on purpose.
 
 ## Develop and test locally
 
@@ -148,7 +148,9 @@ For a public DNS target, set these values:
 
 DNS and ACME access must work. The [Caddy documentation](https://caddyserver.com/docs/caddyfile/concepts) describes the automatic certificates and the reverse proxy of Caddy. `CADDY_SERVER_NAME` sets [default_sni](https://caddyserver.com/docs/caddyfile/options#default-sni). Thus, clients without SNI also get the correct certificate for an IP address.
 
-`smoke` makes its own short-lived Docker volume and applies the migrations. It starts the container and checks the two health endpoints and UID 1000. Then it restarts the container and checks the migration again. After this, it removes only this test volume and this test container. It opens no production ports.
+`smoke` makes its own short-lived Docker volume and applies the migrations. It starts the container and checks the two health endpoints and UID 1000. It checks that the launcher starts the app with the version of the image. A second container must ignore an [update package](#update-packages) without a signature.
+
+Then `smoke` restarts the first container and checks the migration again. After this, it removes only its own test volumes and test containers. It opens no production ports.
 
 The web start itself does not apply schema changes. `up --migrate` is the explicit maintenance step: it stops the app, migrates the database and then starts Compose.
 
@@ -549,6 +551,80 @@ The installed version comes from the variable `SERVERDESK_VERSION`, which the im
 The two Compose files set the variable. An older Compose file does not have it. Then you select **Quick start** or **Docker Compose** on the page, and the browser keeps your selection. As an alternative, download the new Compose file or set the variable for the service `app`.
 
 **Installations without access to GitHub:** The portal cannot find versions, and the page shows the reason after a failed check. Find new versions on the [Releases](https://github.com/nodiverna/nodiverna/releases) page. The update commands do not change.
+
+### Update packages
+
+Each portal release also has an update package. It is one archive with the complete application folder `/app` of the released image, and one signed record. The two files are assets of the GitHub release:
+
+- `ServerDesk-Portal-<version>-linux-x64.tar.gz`: the archive.
+- `ServerDesk-Portal-<version>-release.json`: the record. It contains the signed manifest with the size and the SHA-256 of the archive. It also names the digest of the image of the same release.
+
+The portal does not download packages. Use the update commands on the page.
+
+**The launcher:** The container starts with a small launcher. The launcher always runs from the image. It starts the newest valid package from the data volume, or the version in the image. Its lines in the container log start with `ServerDesk:`. They show which version starts, where it comes from and why the launcher ignored a package.
+
+An error of the store, the state file, the package check or the extraction never stops the container. If the first start of a package fails, the container also continues. But the active package starts without this protection. If it crashes or fails while it starts, the container ends, as with the image version.
+
+In this case, set `PORTAL_SELF_UPDATE=off` as the part below tells. Then the container starts the version in the image. This works only if this version can use the current database.
+
+An installation with an older image has no launcher. It needs one image update with the update commands to get it.
+
+**The store:** The packages are in `/data/portal/packages/<version>/`, with the two files of one release in each folder. The file `/data/portal/state.json` contains the active version and the blocked versions. The active version is the package that was ready last. The launcher makes these folders. `PORTAL_UPDATE_DIRECTORY` (default `/data/portal`) sets the place. Include `/data/portal` in the backup of the data volume.
+
+**When the launcher uses packages:** All of these conditions must be true. If not, the launcher starts the version in the image and ignores the store. Its log line shows the first reason that applies:
+
+| Reason | Condition that is not true |
+|---|---|
+| `disabled` | `PORTAL_SELF_UPDATE` is not `off`. |
+| `azure` | The container does not run on Azure Container Apps (`CONTAINER_APP_NAME` is not set). |
+| `devBuild` | The image has a released version `X.Y.Z`. |
+| `noDirectory` | `PORTAL_UPDATE_DIRECTORY` has a value, and the portal can write to this directory. |
+| `noPersistentData` | The directory is not on the file system of the container itself. Data there is lost with the container. |
+
+To use only the version in the image, set `PORTAL_SELF_UPDATE=off` for the service `app`. In the quick-start installation, also set it for the service `migrate`. Azure Container Apps uses only the rollout command, as [Azure Container Apps](#azure-container-apps) tells.
+
+**Which packages are valid:** The launcher checks each package at each start, before it extracts or runs a file of it. A package is valid only if all of these conditions are true:
+
+- The folder name is the version `X.Y.Z`. The folder and the two files are not links.
+- The signature of the record matches the publisher key in the image. Each value in the manifest is valid.
+- The size and the SHA-256 of the archive match the signed manifest.
+- The package is for the platform and the major version of Node.js in the image.
+- The package does not need a higher base level than the base level of the image. The base level increases when the app needs something new from the image, for example a system package. Then update the image.
+- The version is higher than the version of the image.
+- The version is not blocked.
+
+The launcher ignores a package that is not valid. It writes one line with the version and the reason to the log, and does not delete the package.
+
+**Which version starts:** The launcher starts the valid package with the highest version. It never starts a package with the version of the image or a lower version. Thus, after an image update to the same or a higher version, the image starts. At each start, the launcher extracts the archive again into a new folder in the container. This takes a few seconds.
+
+**The first start of a package:** If the package is not the active version, the launcher does these steps:
+
+1. It checks if the database needs a migration for this package. If so, this package does not start, and the launcher tries the next lower version. Use the update commands for this version.
+2. It starts the package and waits a maximum of 180 seconds until `/api/health/ready` answers. Then this package becomes the active version.
+3. If the package stops or is not ready in time, the launcher blocks it with the reason `startFailed`. It then tries the next lower version.
+
+When no other package can start, the launcher starts the version in the image. If the database check has no result, the launcher tries again for a maximum of 5 minutes. Then it starts the active version or the version in the image. It does not block the package.
+
+**Commands:** When a package is active and valid, `selfhost.mjs` runs each command except `secrets` with this package. Thus, commands such as `migrate`, `backup` and `restore` match the version that runs. This also applies to `docker compose run`, `docker compose exec` and the service `migrate` of the quick-start file.
+
+If a check refuses the active package, the image version runs the command. For example, the package is not newer than the image after an image update. The launcher also ignores such a package. The command writes the reason to the error output.
+
+The check can also fail to finish, for example because a file is not readable. The extraction or the start of the command can fail too. Then the portal can still run the package, and an older version could damage its data. Thus, the command stops with exit code 1. The message ends with `The command did not run.`, and nothing changed. Do these checks, and run the command again:
+
+- Make sure that the host has free disk space.
+- Make sure that the user of the container can write to `/var/lib/nodiverna/run`.
+- Make sure that this user can read the files in `/data/portal`.
+
+There are two exceptions: in these cases, `migrate` (also with `--check`) and `backup` run with the image version. `migrate` refuses a newer database before it changes anything, and `backup` only reads the database. Thus, such an error alone does not stop the start of the quick-start installation.
+
+`migrate --check` shows if the database needs a migration. It changes nothing and makes no backup. The output shows the applied, the pending and the unknown migrations. An unknown migration is in the database but not in this version. The exit code gives the result:
+
+| Exit code | Result |
+|---|---|
+| 0 | No migration is pending. |
+| 3 | A migration is pending. |
+| 4 | The database has unknown migrations. Migrations can also be pending. |
+| 1 | An error occurred, for example the database did not answer. |
 
 ## Agent releases from GitHub
 

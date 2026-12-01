@@ -3,6 +3,7 @@
  * Offline administration; never expose this script through an HTTP route.
  *
  *   node --env-file=.env.local scripts/selfhost.mjs migrate [--skip-backup]
+ *   node --env-file=.env.local scripts/selfhost.mjs migrate --check
  *   node --env-file=.env.local scripts/selfhost.mjs bootstrap-owner \
  *     --username admin --display-name "Administrator" --email admin@example.com
  *   node --env-file=.env.local scripts/selfhost.mjs maintenance [--audit-days 30] [--job-days 30] [--software-days 365] [--alert-days 90]
@@ -110,6 +111,20 @@
  * server. The password reaches them only through PGPASSWORD in their
  * environment. drizzle/schema.lock.sql holds the schema after all migrations;
  * pnpm db:schema-lock rewrites it, and a test compares both.
+ *
+ * migrate --check changes nothing and writes no backup. It prints {applied,
+ * pending, unknown}: the file names of the applied migrations, of the pending
+ * ones, and of the journal rows that this version does not know. The exit code
+ * is 4 with unknown rows, else 3 with a pending migration, else 0. Any other
+ * error, also a changed or skipped migration, ends with 1.
+ *
+ * In the image, every command except secrets runs with the active update
+ * package when there is one (runtime/launcher/dispatch.mjs, docs/self-hosting.md,
+ * "Update packages"), so it matches the version that runs. A package that a
+ * check refuses is ignored, and the image version runs the command. When a
+ * valid package cannot be used, for example because the disk is full, only
+ * migrate and backup run with the image version. Every other command stops
+ * with 1 and changes nothing.
  */
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
@@ -173,6 +188,12 @@ async function journalExists(database) {
 async function migrationState(database, files) {
   if (!await journalExists(database)) return null;
   const applied = await database.query(sql`SELECT name,checksum FROM ${journal} ORDER BY name`);
+  assertAppliedPrefix(applied, files);
+  return applied;
+}
+
+/** Stops unless the applied rows are the first files in their order, each with an unchanged checksum. */
+function assertAppliedPrefix(applied, files) {
   for (let index = 0; index < applied.length; index++) {
     const entry = applied[index], source = files[index];
     if (!source || entry.name !== source.name) {
@@ -182,7 +203,6 @@ async function migrationState(database, files) {
       throw new Error(`The applied migration ${entry.name} was changed. The database stays unchanged. Create a new migration instead.`);
     }
   }
-  return applied;
 }
 
 /** Tables, views, sequences and functions in the schema public, the journal excluded. */
@@ -246,6 +266,26 @@ export async function migrateDatabase(database, { directory = migrationDirectory
   }
   return { applied, total: files.length, ...(backupFile ? { backup: backupFile } : {}) };
 }
+
+/**
+ * What migrateDatabase would find, read in one read-only transaction: the
+ * applied, pending and unknown migration names. Unknown rows are in the journal
+ * but not in `directory`. The known rows get the same checks as in migrate.
+ * @returns {Promise<{ applied: string[], pending: string[], unknown: string[] }>}
+ */
+export async function checkMigrations(database, { directory = migrationDirectory } = {}) {
+  const files = await migrationFiles(directory), known = new Set(files.map(file => file.name));
+  return database.transaction(async tx => {
+    const rows = await journalExists(tx) ? await tx.query(sql`SELECT name,checksum FROM ${journal} ORDER BY name`) : [];
+    if (!rows.length && (await publicObjects(tx)).length) throw new Error(noJournalMessage);
+    const unknown = rows.filter(row => !known.has(row.name)), applied = rows.filter(row => known.has(row.name));
+    assertAppliedPrefix(applied, files);
+    return { applied: applied.map(row => row.name), pending: files.slice(applied.length).map(file => file.name), unknown: unknown.map(row => row.name) };
+  }, { readOnly: true });
+}
+
+/** The exit code of migrate --check: unknown rows first, because migrate would refuse such a database. */
+export const migrationCheckExitCode = ({ pending, unknown }) => unknown.length ? 4 : pending.length ? 3 : 0;
 
 /** A file name that does not exist yet: base.ext, base-2.ext, base-3.ext, ... */
 async function uniqueFile(base, extension) {
@@ -693,6 +733,7 @@ export function generateSecrets() {
 
 export const usage = [
   'Usage: node --env-file=.env.local scripts/selfhost.mjs migrate [--skip-backup]',
+  '       node --env-file=.env.local scripts/selfhost.mjs migrate --check',
   '       node --env-file=.env.local scripts/selfhost.mjs bootstrap-owner --username admin --display-name "Administrator" [--email admin@example.com]',
   '       node --env-file=.env.local scripts/selfhost.mjs maintenance [--audit-days 30] [--job-days 30] [--software-days 365] [--alert-days 90]',
   '       node --env-file=.env.local scripts/selfhost.mjs rewrap-secrets',
@@ -715,8 +756,17 @@ async function main() {
     process.stdout.write(`${generateSecrets().join('\n')}\n`);
     return;
   }
+  // In the image, the active update package runs the command. A checkout has
+  // no release version, so it never gets here with a package.
+  const { dispatchCommand } = await import('../runtime/launcher/dispatch.mjs');
+  const dispatched = await dispatchCommand({ args: [command, ...args] });
+  if (dispatched !== null) {
+    process.exitCode = dispatched;
+    return;
+  }
   if (!['migrate', 'bootstrap-owner', 'maintenance', 'rewrap-secrets', 'reset-totp', 'import-release', 'backup', 'restore'].includes(command)) throw new Error(`Unknown command: ${command}`);
-  const migrateOptions = command === 'migrate' ? parseFlags(args, [], ['--skip-backup']) : undefined;
+  const migrateOptions = command === 'migrate' ? parseFlags(args, [], ['--skip-backup', '--check']) : undefined;
+  if (migrateOptions?.['--check'] && args.length > 1) throw new Error('migrate --check accepts no further arguments.');
   if (command === 'rewrap-secrets' && args.length) throw new Error('rewrap-secrets accepts no further arguments.');
   // Check the arguments before opening anything, so a refused run changes nothing.
   if (command === 'reset-totp') {
@@ -742,7 +792,10 @@ async function main() {
   const database = createDatabase({ url, password, max: 2 });
   try {
     let result;
-    if (command === 'migrate') {
+    if (migrateOptions?.['--check']) {
+      result = await checkMigrations(database);
+      process.exitCode = migrationCheckExitCode(result);
+    } else if (command === 'migrate') {
       if (migrateOptions['--skip-backup']) console.error('ServerDesk: migrate runs without a backup (--skip-backup).');
       result = await migrateDatabase(database, {
         backup: { url, password, directory: backupDirectory(), skip: !!migrateOptions['--skip-backup'] },

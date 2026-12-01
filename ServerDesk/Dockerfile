@@ -53,10 +53,14 @@ RUN pnpm build
 FROM base AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000 \
-    OBJECT_STORAGE_DRIVER=filesystem OBJECT_STORAGE_PATH=/data/objects BACKUP_DIRECTORY=/data/backups
+    OBJECT_STORAGE_DRIVER=filesystem OBJECT_STORAGE_PATH=/data/objects BACKUP_DIRECTORY=/data/backups \
+    PORTAL_UPDATE_DIRECTORY=/data/portal
 # /data keeps the objects and the database backups; the database itself runs
 # in its own PostgreSQL container (compose.yaml, service db).
 RUN mkdir -p /data/objects /data/backups && chown -R node:node /data && chmod 700 /data/backups
+# The launcher extracts update packages here, outside /data
+# (runtime/launcher/extract.mjs, imageRunDirectory).
+RUN install -d -o node -g node -m 700 /var/lib/nodiverna/run
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
@@ -73,9 +77,17 @@ COPY --from=build --chown=node:node /app/drizzle ./drizzle
 ARG SERVERDESK_VERSION=dev
 ENV SERVERDESK_VERSION=$SERVERDESK_VERSION
 LABEL org.opencontainers.image.version=$SERVERDESK_VERSION
+# The UTC time of the image workflow run, empty for a local build. It is not a
+# part of /app, so it does not change the update package.
+ARG SERVERDESK_IMAGE_BUILT=
+ENV SERVERDESK_IMAGE_BUILT=$SERVERDESK_IMAGE_BUILT
+LABEL org.opencontainers.image.created=$SERVERDESK_IMAGE_BUILT
 USER node
 VOLUME ["/data"]
 EXPOSE 3000
-HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=4 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=4 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-CMD ["node", "--import", "./runtime/startup.mjs", "server.js"]
+# The launcher starts the newest valid update package from the data volume, else
+# this image. It always runs from the image. Below it, the app has the same
+# command as before: node --import ./runtime/startup.mjs server.js
+CMD ["node", "runtime/launcher/main.mjs"]

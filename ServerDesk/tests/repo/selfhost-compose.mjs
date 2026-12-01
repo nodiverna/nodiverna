@@ -192,9 +192,11 @@ test('the image workflow runs only by hand, plans the release first, smoke-tests
   assert.deepEqual(workflow.concurrency, { group: 'docker-image', 'cancel-in-progress': false }, 'one fixed group: releases never run in parallel');
   // A fixed full reference: the login registry must match it.
   assert.equal(workflow.env.IMAGE, 'ghcr.io/nodiverna/nodiverna');
-  assert.deepEqual(Object.keys(workflow.jobs), ['publish', 'release']);
-  // The GITHUB_TOKEN pushes the image: packages: write only on publish, no environment and no secret.
+  assert.deepEqual(Object.keys(workflow.jobs), ['publish', 'sign', 'release']);
+  // The GITHUB_TOKEN pushes the image: packages: write only on publish. Only sign, which signs the
+  // update package, has an environment (details in tests/repo/portal-release-ci.mjs).
   assert.equal(workflow.jobs.publish.environment, undefined);
+  assert.equal(workflow.jobs.sign.environment, 'agent-signing');
   assert.equal(workflow.jobs.release.environment, undefined);
   assert.deepEqual(workflow.jobs.publish.permissions, { contents: 'read', packages: 'write' });
   const rawText = await readFile(path.join(repository, '.github', 'workflows', 'docker-image.yml'), 'utf8');
@@ -205,17 +207,17 @@ test('the image workflow runs only by hand, plans the release first, smoke-tests
   const uses = name => step => step.uses?.startsWith(`${name}@`);
   const usedActions = allSteps.filter(step => step.uses).map(step => step.uses);
   assert.deepEqual([...new Set(usedActions.map(value => value.split('@')[0]))].sort(), [
-    'actions/checkout', 'actions/setup-node', 'docker/build-push-action', 'docker/login-action',
+    'actions/checkout', 'actions/download-artifact', 'actions/setup-node', 'actions/upload-artifact', 'docker/build-push-action', 'docker/login-action',
     'docker/metadata-action', 'docker/setup-buildx-action', 'docker/setup-qemu-action',
   ]);
   // Every action is pinned to a commit SHA with a version comment (see also tests/repo/ci-workflow.mjs),
-  // and checkout and setup-node use the same commits as the agent release.
+  // and the actions/ ones use the same commits as the agent release.
   for (const value of usedActions) assert.match(value, /^[a-z0-9-]+\/[a-z0-9-]+@[0-9a-f]{40}$/, value);
   const workflowText = (await readFile(path.join(repository, '.github', 'workflows', 'docker-image.yml'), 'utf8')).replaceAll('\r\n', '\n');
   for (const line of workflowText.split('\n').filter(text => /^\s*(?:-\s+)?uses:/.test(text))) assert.match(line, /@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, line);
   const agentRelease = yaml.load(await readFile(path.join(repository, '.github', 'workflows', 'agent-release.yml'), 'utf8'));
   const agentUses = new Set(Object.values(agentRelease.jobs).flatMap(job => job.steps).filter(step => step.uses).map(step => step.uses));
-  for (const name of ['actions/checkout', 'actions/setup-node']) {
+  for (const name of ['actions/checkout', 'actions/setup-node', 'actions/upload-artifact', 'actions/download-artifact']) {
     const pinned = [...new Set(usedActions.filter(value => value.startsWith(`${name}@`)))];
     assert.equal(pinned.length, 1, name);
     assert.ok(agentUses.has(pinned[0]), `${name} uses the commit of agent-release.yml`);
@@ -272,7 +274,7 @@ test('the image workflow runs only by hand, plans the release first, smoke-tests
   assert.equal(published.tags, '${{ steps.meta.outputs.tags }}');
   // The same build-arg in both builds, so the push reuses the smoke-tested layers.
   const buildArgs = value => value.trim().split('\n').map(line => line.trim());
-  assert.deepEqual(buildArgs(local.with['build-args']), ['SERVERDESK_VERSION=${{ steps.plan.outputs.version }}']);
+  assert.deepEqual(buildArgs(local.with['build-args']), ['SERVERDESK_VERSION=${{ steps.plan.outputs.version }}', 'SERVERDESK_IMAGE_BUILT=${{ steps.built.outputs.time }}']);
   assert.deepEqual(buildArgs(published['build-args']), buildArgs(local.with['build-args']));
   const meta = steps[index(uses('docker/metadata-action'))].with;
   assert.equal(meta.images, '${{ env.IMAGE }}');
@@ -292,23 +294,22 @@ test('the image workflow runs only by hand, plans the release first, smoke-tests
   ]);
   assert.ok(!meta.tags.includes("release != 'true'"), 'edge and dev tags depend on the channel, not on release');
   assert.match(meta.flavor, /latest=false/);
-  assert.equal(meta.labels.trim(), 'org.opencontainers.image.version=${{ steps.plan.outputs.version }}');
-  // The release job: only after the push, only for a release, no action, only gh.
+  assert.deepEqual(buildArgs(meta.labels), ['org.opencontainers.image.version=${{ steps.plan.outputs.version }}', 'org.opencontainers.image.created=${{ steps.built.outputs.time }}']);
+  // The release job: only after the push and the signature, only for a release; gh changes the repository.
   const job = workflow.jobs.release;
-  assert.equal(job.needs, 'publish');
-  assert.equal(job.if, "needs.publish.outputs.release == 'true'");
+  assert.deepEqual(job.needs, ['publish', 'sign']);
+  assert.equal(job.if, "needs.publish.outputs.release == 'true' && github.ref == 'refs/heads/main'");
   assert.deepEqual(job.permissions, { contents: 'write' });
-  assert.ok(job.steps.every(step => step.uses === undefined && typeof step.run === 'string'), 'no uses: in the release job');
   assert.equal(job.env.GH_TOKEN, '${{ github.token }}');
   assert.equal(job.env.SHA, '${{ github.sha }}');
   for (const [name, output] of [['TAG', 'tag'], ['PREVIOUS_TAG', 'previous_tag'], ['NOTES', 'notes']]) assert.equal(job.env[name], `\${{ needs.publish.outputs.${output} }}`);
-  const [createTag, createRelease] = job.steps.map(step => step.run);
+  const [createTag, createRelease] = ['Create the tag', 'Create the GitHub release'].map(name => job.steps.find(step => step.name === name).run);
   assert.match(createTag, /gh api --method POST "repos\/\$GH_REPO\/git\/refs" -f "ref=refs\/tags\/\$TAG" -f "sha=\$SHA"/);
   assert.match(createTag, /gh api "repos\/\$GH_REPO\/git\/ref\/tags\/\$TAG"/);
   assert.match(createTag, /if \[ "\$existing" != "\$SHA" \]; then[\s\S]*exit 1/);
-  assert.match(createRelease, /set -- --verify-tag --title "\$TAG" --generate-notes --notes "\$NOTES"/);
+  assert.match(createRelease, /set -- --verify-tag --draft --title "\$TAG" --generate-notes --notes "\$NOTES"/);
   assert.match(createRelease, /if \[ -n "\$PREVIOUS_TAG" \]; then\s+set -- "\$@" --notes-start-tag "\$PREVIOUS_TAG"/);
-  assert.match(createRelease, /gh release create "\$TAG" "\$@"/);
+  assert.match(createRelease, /gh release create "\$TAG" "\$ARCHIVE" "\$RECORD" "\$@"/);
   // Values reach run: scripts only through env:.
   for (const step of allSteps) {
     assert.ok(!(step.run ?? '').includes('secrets.'), `no secret in run: ${step.name}`);
@@ -318,12 +319,13 @@ test('the image workflow runs only by hand, plans the release first, smoke-tests
   for (const step of steps) assert.ok(!(step.run ?? '').includes('${{'), `no expression in run: ${step.name}`);
 });
 
-test('the image workflow header names the GHCR image, the GITHUB_TOKEN and the public visibility, and no environment', async () => {
+test('the image workflow header names the GHCR image, the GITHUB_TOKEN, the public visibility and the one job with an environment', async () => {
   const text = (await readFile(path.join(repository, '.github', 'workflows', 'docker-image.yml'), 'utf8')).replaceAll('\r\n', '\n');
   const header = text.slice(0, text.indexOf('\nname:')).split('\n').map(line => line.replace(/^#\s?/, '')).join(' ');
   assert.match(header, /ghcr\.io\/nodiverna\/nodiverna/);
   assert.match(header, /GITHUB_TOKEN \(packages: write\)/);
-  assert.match(header, /needs no secret and no environment/);
+  assert.match(header, /The jobs publish and release need no secret and no environment/);
+  assert.match(header, /Only the job sign sees a key: it runs in the environment agent-signing/);
   assert.match(header, /After the first push, an organisation owner sets the package visibility to public/);
   assert.match(header, /on dev it pushes dev and dev-<sha7>/);
   assert.match(header, /Releases \(patch and minor\) run only from main/);
@@ -382,7 +384,7 @@ const executePipeline = new AsyncFunction('injected', `
   const { spawn, rename, writeFile, existsSync, path, fileURLToPath, process, console } = injected;
   ${pipelineSource.replace(/^import .*;\r?$/gm, '').replaceAll('import.meta.url', 'injected.moduleUrl')}
 `);
-async function pipeline(args, { state, failUp = false, environment = {} } = {}) {
+async function pipeline(args, { state, failUp = false, environment = {}, launcher = {} } = {}) {
   const calls = [], events = [], writes = [], errors = [];
   const fakeProcess = { argv: ['node', 'pipeline.mjs', ...args], env: environment, platform: process.platform, execPath: process.execPath, pid: 1234, exitCode: 0 };
   const statePath = path.join(root, '.env.deployment');
@@ -404,6 +406,13 @@ async function pipeline(args, { state, failUp = false, environment = {} } = {}) 
         if (command === 'docker' && commandArgs.includes('backup')) child.stdout.emit('data', JSON.stringify({ file: '/data/backups/smoke.dump', sha256: 'a'.repeat(64), bytes: 1 }));
         if (command === 'docker' && commandArgs.includes('restore')) child.stdout.emit('data', '{"applied":["0000_baseline.sql"],"pending":[]}');
         if (command === 'docker' && commandArgs[0] === 'exec' && commandArgs.includes('migrate')) child.stdout.emit('data', '{"applied":0,"total":1}');
+        // The production smoke: the environment of the image, the probe of the app below the launcher, and the log of the second container.
+        const second = commandArgs.some(value => String(value).endsWith('-store')), { imageVersion = '1.2.3', app = {}, storeLog = 'ServerDesk: The package 9.9.9 is ignored (signatureInvalid): no match' } = launcher;
+        if (command === 'docker' && commandArgs[0] === 'image') child.stdout.emit('data', `NODE_ENV=production\nSERVERDESK_VERSION=${imageVersion}\n`);
+        if (command === 'docker' && commandArgs[0] === 'exec' && String(commandArgs.at(-1)).includes('runtime/launcher/main.mjs')) {
+          child.stdout.emit('data', JSON.stringify(second ? { version: '0.0.1', image: '0.0.1', selfUpdate: 'supported', ...app.second } : { version: imageVersion, image: imageVersion, selfUpdate: 'supported', ...app.first }));
+        }
+        if (command === 'docker' && commandArgs[0] === 'logs' && second) child.stdout.emit('data', `first line\n${storeLog}\n`);
         const failed = failUp && command === 'docker' && commandArgs[0] === 'compose' && commandArgs.includes('up');
         events.push(['complete', command, failed ? 1 : 0]); child.emit('close', failed ? 1 : 0);
       });
@@ -489,6 +498,29 @@ test('development smoke migrates the same persistent /data volume used by the va
   assert.ok(runs[3].args.includes('--health-cmd'));
   assert.ok(result.calls.some(call => call.args[0] === 'restart'));
   assert.deepEqual(result.calls.at(-1).args.slice(0, 2), ['network', 'rm'], 'only isolated smoke data and its network are removed');
+});
+
+test('production smoke checks the app below the launcher and a store with an unsigned package', async () => {
+  const smoke = launcher => pipeline(['smoke', '--image', 'nodiverna:smoke'], { launcher });
+  const result = await smoke({});
+  assert.deepEqual([result.fatal?.message, result.exitCode, result.errors], [undefined, 0, []]);
+  const runs = result.calls.filter(call => call.args[0] === 'run' && call.args.includes('nodiverna:smoke')).map(call => call.args);
+  assert.equal(runs.length, 6, 'migrate, backup, restore, the app, the unsigned package and the second app');
+  assert.deepEqual([runs[3].at(-1), runs[5].slice(-3)], ['nodiverna:smoke', ['-e', 'SERVERDESK_VERSION=0.0.1', 'nodiverna:smoke']], 'both run the command of the image');
+  assert.ok(!runs[3].some(value => value.startsWith('SERVERDESK_VERSION=')), 'the first one has the version of the image');
+  assert.match(runs[4].at(-1), /\/data\/portal\/packages\/9\.9\.9\/.*ServerDesk-Portal-9\.9\.9-linux-x64\.tar\.gz.*ServerDesk-Portal-9\.9\.9-release\.json/);
+  for (const args of runs) assert.deepEqual(volumeMounts(args), volumeMounts(runs[0]), 'the same data volume');
+  const store = runs[5][runs[5].indexOf('--name') + 1];
+  assert.ok(result.calls.some(call => call.args[0] === 'rm' && call.args.includes(store)), 'the second container is removed');
+  for (const [launcher, message] of [
+    [{ app: { first: { version: '1.2.4' } } }, /The app runs version 1\.2\.4 \(image version 1\.2\.3\), but the image has 1\.2\.3\./],
+    [{ app: { second: { selfUpdate: 'noPersistentData' } } }, /self-update "noPersistentData"/],
+    [{ storeLog: 'ServerDesk: Starting version 9.9.9 from a package.' }, /did not log that it ignores the unsigned package 9\.9\.9/],
+  ]) {
+    const failed = await smoke(launcher);
+    assert.equal(failed.exitCode, 1);
+    assert.match(failed.errors.join(), message);
+  }
 });
 
 // The strings are assembled so that this file does not match itself. The second

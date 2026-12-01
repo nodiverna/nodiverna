@@ -63,9 +63,19 @@ const smokeSecrets = {
   SESSION_SECRET: 'serverdesk-smoke-session-000000000000000000000000000000000000000000',
   PASSWORD_PEPPER: 'serverdesk-smoke-pepper-0000000000000000000000000000000000000000000',
 };
+// Reads the app process below the launcher (process 1) and its environment.
+const launcherProbe = `
+  const fs=require('node:fs'),read=file=>{try{return fs.readFileSync(file,'utf8')}catch{return ''}};
+  if(!read('/proc/1/cmdline').split(String.fromCharCode(0)).includes('runtime/launcher/main.mjs'))throw new Error('Process 1 is not the launcher.');
+  const children=fs.readdirSync('/proc').filter(pid=>/^[0-9]+$/.test(pid)&&/^PPid:[^0-9]*1$/m.test(read('/proc/'+pid+'/status')));
+  const app=children.map(pid=>Object.fromEntries(read('/proc/'+pid+'/environ').split(String.fromCharCode(0)).map(line=>[line.split('=')[0],line.slice(line.indexOf('=')+1)]))).find(env=>env.SERVERDESK_LAUNCHER==='1');
+  if(!app)throw new Error('The app is not a child of the launcher.');
+  console.log(JSON.stringify({version:app.SERVERDESK_VERSION,image:app.SERVERDESK_IMAGE_VERSION,selfUpdate:app.SERVERDESK_SELF_UPDATE}));
+`;
 async function smoke() {
   const id = `serverdesk-smoke-${Date.now()}-${process.pid}`;
   const network = `${id}-net`, database = `${id}-db`, restoreDatabase = `${id}-restore`;
+  const store = `${id}-store`;
   const volume = `${id}-data`, dbVolume = `${id}-db-data`, restoreVolume = `${id}-restore-data`;
   const modulesVolume = `${id}-node-modules`;
   const nextVolume = `${id}-next`;
@@ -96,7 +106,36 @@ async function smoke() {
     }
     throw new Error(`PostgreSQL ${name} did not become ready.`);
   };
+  const healthy = async name => {
+    for (let attempt = 0; attempt < (dev ? 120 : 60); attempt++) {
+      const status = await run('docker', ['inspect', '--format', '{{.State.Health.Status}}', name], { capture: true });
+      if (status === 'healthy') return;
+      if (status === 'unhealthy') break;
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    throw new Error('Container readiness did not become healthy.');
+  };
+  const launched = async name => JSON.parse(await run('docker', ['exec', name, 'node', '-e', launcherProbe], { capture: true }));
   const selfhost = (args, env = testEnv) => run('docker', ['run', '--rm', ...mounts, ...env, image, 'node', 'scripts/selfhost.mjs', ...args], { env: secretEnv, capture: true });
+  const smokeLauncher = async () => {
+    const imageVersion = (await run('docker', ['image', 'inspect', '--format', '{{range .Config.Env}}{{println .}}{{end}}', image], { capture: true }))
+      .split(/\r?\n/).find(line => line.startsWith('SERVERDESK_VERSION='))?.slice('SERVERDESK_VERSION='.length);
+    const app = await launched(id);
+    if (!imageVersion || app.version !== imageVersion || app.image !== imageVersion) throw new Error(`The app runs version ${app.version} (image version ${app.image}), but the image has ${imageVersion}.`);
+    console.log(`The app is a child of the launcher and runs the image version ${imageVersion}: OK`);
+    // Only a released version reads the package store, so this second container
+    // gets one. The two files of the package 9.9.9 have no signature.
+    const unsigned = "const fs=require('node:fs');const dir='/data/portal/packages/9.9.9/';fs.mkdirSync(dir,{recursive:true,mode:0o700});"
+      + "fs.writeFileSync(dir+'ServerDesk-Portal-9.9.9-linux-x64.tar.gz','not signed');fs.writeFileSync(dir+'ServerDesk-Portal-9.9.9-release.json',JSON.stringify({version:'9.9.9',manifest:'{}',signature:''}));";
+    await run('docker', ['run', '--rm', ...mounts, image, 'node', '-e', unsigned]);
+    await run('docker', ['run', '-d', '--name', store, ...mounts, ...testEnv, '-e', 'SERVERDESK_VERSION=0.0.1', image], { env: secretEnv });
+    await healthy(store);
+    const other = await launched(store), logs = await run('docker', ['logs', store], { capture: true });
+    if (other.selfUpdate !== 'supported' || other.version !== '0.0.1') throw new Error(`The second container runs version ${other.version} with self-update "${other.selfUpdate}", not 0.0.1 with "supported".`);
+    if (!/^ServerDesk: The package 9\.9\.9 is ignored \(signatureInvalid\)/m.test(logs)) throw new Error('The launcher did not log that it ignores the unsigned package 9.9.9.');
+    await run('docker', ['rm', '-f', store]);
+    console.log('The unsigned package 9.9.9 is ignored and logged, and the container is healthy: OK');
+  };
   try {
     await run('docker', ['network', 'create', network]);
     for (const name of volumes) await run('docker', ['volume', 'create', name]);
@@ -110,20 +149,15 @@ async function smoke() {
     if (!/0000_baseline\.sql/.test(restored)) throw new Error('The restored database does not list the baseline migration.');
     console.log('Backup and restore into an empty database: OK');
     await run('docker', ['run', '-d', '--name', id, ...mounts, ...testEnv, ...health, image, ...(dev ? developmentCommand : [])], { env: secretEnv });
-    let ready = false;
-    for (let attempt = 0; attempt < (dev ? 120 : 60); attempt++) {
-      const status = await run('docker', ['inspect', '--format', '{{.State.Health.Status}}', id], { capture: true });
-      if (status === 'healthy') { ready = true; break; }
-      if (status === 'unhealthy') break;
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
-    if (!ready) throw new Error('Container readiness did not become healthy.');
+    await healthy(id);
     const probe = "const live=await fetch('http://127.0.0.1:3000/api/health/live'); const ready=await fetch('http://127.0.0.1:3000/api/health/ready'); if(!live.ok||!ready.ok)process.exit(1); if(process.getuid()!==1000)process.exit(2); console.log('Live + ready + non-root: OK');";
     await run('docker', ['exec', id, 'node', '--input-type=module', '-e', probe]);
     // The scheduler in the app container runs maintenance by itself (first tick
     // 30 s after the start): wait up to 120 s for exactly one succeeded 'schedule' row.
     const maintenanceProbe = "const {createDatabase,sql}=await import('./runtime/database.mjs'); const d=createDatabase(); let rows=[]; for(let second=0;second<120;second++){rows=await d.query(sql`SELECT status,trigger FROM maintenance_runs`); if(rows.length&&rows.every(row=>row.status!=='running'))break; await new Promise(resolve=>setTimeout(resolve,1000));} await d.close(); if(rows.length!==1||rows[0].status!=='succeeded'||rows[0].trigger!=='schedule')process.exit(3); console.log('Scheduled maintenance run recorded: OK');";
     await run('docker', ['exec', id, 'node', '--input-type=module', '-e', maintenanceProbe]);
+    // The development image has no launcher.
+    if (!dev) await smokeLauncher();
     await run('docker', ['restart', id]);
     // Nothing is pending now: migrate writes no backup.
     const again = JSON.parse(await run('docker', ['exec', id, 'node', 'scripts/selfhost.mjs', 'migrate'], { capture: true }));
@@ -133,7 +167,7 @@ async function smoke() {
     await run('docker', ['logs', '--tail', '100', id], { allowFailure: true });
     throw error;
   } finally {
-    for (const name of [id, database, restoreDatabase]) await run('docker', ['rm', '-f', name], { allowFailure: true });
+    for (const name of [id, store, database, restoreDatabase]) await run('docker', ['rm', '-f', name], { allowFailure: true });
     for (const name of volumes) await run('docker', ['volume', 'rm', name], { allowFailure: true });
     await run('docker', ['network', 'rm', network], { allowFailure: true });
   }
