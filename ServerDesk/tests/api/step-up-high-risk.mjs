@@ -39,14 +39,14 @@ try{
  const v3={modern:snapshotOf,snapshot:snapshotOf,maintenanceBusy:async()=>false,pendingWork:async()=>pending,pendingTransfers:async()=>false,lease:async(...args)=>{leases.push(args);},releaseLease:async()=>{},bucket:()=>({}),CHUNK_SIZE:262144,MAX_TRANSFER:1<<30,securityFile:()=>false};
  // Releases are verified by a fixture publisher: the signature 'signed' is valid.
  const releaseRow={id:uuid(),version:'4.6.0',manifest:'{"version":"4.6.0"}',signature:'signed'};
- const releases={releases:async()=>[],releaseEnvelopes:async()=>({release:releaseRow,path:releaseRow}),retireRelease:async()=>({release:releaseRow,cancelledJobs:0}),
+ const releases={releases:async()=>[],releaseEnvelopes:async()=>({release:releaseRow,path:releaseRow}),disableRelease:async()=>({release:releaseRow,cancelledJobs:0}),checkedReleases:async()=>[],clearBootstrapRelease:()=>{},
   verifiedRelease:(manifest,signature)=>{if(signature!=='signed')throw new HttpError(400,serverText('apiError.release.signatureInvalid'));const parsed=JSON.parse(manifest);return {version:parsed.version,sha256:'a'.repeat(64),size:100};}};
  // Leaves the routes import but these flows never reach (agent packages, R2, RDP).
  const imports={'../context':server,'./context':server,'../../context':server,'@/lib/server/context':server,'../agent/agent-protocol':v3,'@/lib/server/agent/agent-protocol':v3,'./transfers':{clearTransfer:async()=>{}},
   '@/lib/management':{operations:{},safeTarget:()=>''},'@/lib/server/agent/agent-crypto':{sealAgentSecrets:async()=>({})},'@/agent/package-v3':{installerV3:()=>'',registrationV3:c=>JSON.stringify({id:c.id,jobSigningKey:c.jobSigningKey})},
-  '@/lib/server/agent/agent-dispatch':{dispatchSigner:()=>signer,JOB_SIGNING_KEY_MISSING:'Der Signaturschlüssel fehlt.'},'@/lib/server/devices/rdp':{sweepRdp:async()=>{}},'@/lib/server/agent/releases':releases};
+  '@/lib/server/agent/agent-dispatch':{dispatchSigner:()=>signer,JOB_SIGNING_KEY_MISSING:'Der Signaturschlüssel fehlt.'},'@/lib/server/devices/rdp':{sweepRdp:async()=>{}},'@/lib/server/agent/releases':releases,'./releases':releases,'../../release-publisher.json':{default:{publicKey:''}}};
  const load=sourceLoader();
- const terminalApi=load('app/api/terminal/route.ts',imports),releasesApi=load('app/api/releases/route.ts',imports),consoleApi=load('app/api/console/route.ts',imports),stepUp=load('lib/step-up.ts',imports);
+ const terminalApi=load('app/api/terminal/route.ts',imports),releasesApi=load('app/api/releases/route.ts',imports),pluginsApi=load('app/api/plugins/route.ts',imports),consoleApi=load('app/api/console/route.ts',imports),stepUp=load('lib/step-up.ts',imports);
 
  // ---- One dependency-free classification, read by the routes ------------------
  {
@@ -93,6 +93,7 @@ try{
  const newProof=async(actor,b)=>{const value=token();await insert('mfa_management_proofs',{token_hash:sha(value),principal:actor.principal,session_hash:sha(b.session),expires_at:Date.now()+300_000});return value;};
  const post=async(api,path,actor,b,payload)=>{current=actor;batches.length=0;const response=await api.POST(new Request(origin+path,{method:'POST',headers:sessionHeaders(b,{'Content-Type':'application/json'}),body:JSON.stringify(payload)}));const text=await response.text();let body;try{body=JSON.parse(text);}catch{body={text};}return {status:response.status,body};};
  const proofExists=async value=>await count(sql`SELECT count(*) AS n FROM mfa_management_proofs WHERE token_hash=${sha(value)}`)===1;
+ const endSession=b=>()=>d.exec(sql`DELETE FROM mfa_sessions WHERE token_hash=${sha(b.session)}`);
  const deleteProof=value=>()=>d.exec(sql`DELETE FROM mfa_management_proofs WHERE token_hash=${sha(value)}`);
  const committedWith=(marker)=>batches.find(batch=>batch.some(sql=>sql.startsWith(marker)));
  const consumesProof=batch=>!!batch?.some(sql=>/^DELETE FROM mfa_management_proofs WHERE token_hash=\$\d+/.test(sql));
@@ -171,6 +172,8 @@ try{
  // ---- Release deploy and the release source ---------------------------------------
  {
   const release=(b,payload)=>post(releasesApi,'/api/releases',owner,b,payload);
+  // Every job INSERT requires the stored release row.
+  await insert('agent_releases',{...releaseRow,sha256:'a'.repeat(64),size:1,created_at:time});
   const state=async()=>({releases:await count(sql`SELECT count(*) AS n FROM agent_releases`),jobs:await count(sql`SELECT count(*) AS n FROM jobs WHERE action='agent-update'`),audit:await count(sql`SELECT count(*) AS n FROM audit`)});
   // The record-only import is gone: it answers like any unknown action and reads no proof.
   {
@@ -235,10 +238,34 @@ try{
    check([result.status,result.body.jobs?.length],[200,2],`release deploy with a token: one job per device (${result.body.error})`);
    check([await proofExists(b.management),consumesProof(committedWith('INSERT INTO jobs'))],[true,false],'release deploy with a token: the proof row stays');
   }
-  // Disable and delete stay routine.
+  // Disable, both deletes and Import again stay routine: the live MFA session, no fresh proof, and a sent one stays.
   {
    const b=await browser(owner,{proof:false}),result=await release(b,{action:'disable',releaseId:releaseRow.id,confirm:true});
    check([result.status,result.body.ok],[200,true],'release disable needs no token');
+  }
+  {
+   const plugin=(b,payload)=>post(pluginsApi,'/api/plugins',owner,b,payload);
+   const rows=async()=>JSON.stringify([await d.query(sql`SELECT id FROM agent_releases ORDER BY id`),await d.query(sql`SELECT id FROM plugin_releases ORDER BY id`),await d.query(sql`SELECT * FROM release_deletions ORDER BY tag`),await d.one(sql`SELECT * FROM agent_release_source WHERE id=1`),await d.one(sql`SELECT count(*) AS n FROM audit`)]);
+   const agent=async()=>{const id=uuid();await insert('agent_releases',{id,version:'4.5.0',manifest:'{}',signature:'x',sha256:'a'.repeat(64),size:1,created_at:time});return [release,{action:'delete',releaseId:id,confirm:true}];};
+   const extension=async()=>{const id=uuid();await insert('plugin_releases',{id,name:'dhcp',version:'1.0.0',manifest:'{}',signature:'x',sha256:'a'.repeat(64),size:1,created_at:time});return [plugin,{action:'delete',releaseId:id,confirm:true}];};
+   const again=async()=>{await d.exec(sql`DELETE FROM release_deletions`);await insert('release_deletions',{tag:'agent-v4.5.0',kind:'agent',version:'4.5.0',deleted_at:time,deleted_by:owner.id});return [release,{action:'reimport',tag:'agent-v4.5.0'}];};
+   for(const [label,prepare] of [['agent release delete',agent],['extension release delete',extension],['release reimport',again]]){
+    let [send,payload]=await prepare();
+    // Without an MFA session cookie, with an ended session, and with one that ends before the commit: nothing changes.
+    const before=await rows();
+    let b=await browser(owner),result=await send({primary:b.primary},payload);
+    check([result.body.code,await rows()],['MFA_LOGIN_REQUIRED',before],`${label} without an MFA session`);
+    b=await browser(owner);await endSession(b)();result=await send(b,payload);
+    check([result.body.code,await rows()],['SESSION_EXPIRED',before],`${label} with an ended MFA session`);
+    b=await browser(owner);beforeBatch=endSession(b);result=await send(b,payload);
+    check([beforeBatch,result.body.code,await rows()],[null,'SESSION_EXPIRED',before],`${label}: a session that ends before the commit answers the MFA-session error (${result.body.error})`);
+    // Without a proof it works; a proof that is sent is neither read nor used up.
+    b=await browser(owner,{proof:false});result=await send(b,payload);
+    check(result.status,200,`${label} needs no fresh proof (${result.body.error})`);
+    [send,payload]=await prepare();
+    b=await browser(owner);result=await send(b,{...payload,managementToken:b.management});
+    check([result.status,await proofExists(b.management)],[200,true],`${label}: a sent proof stays (${result.body.error})`);
+   }
   }
  }
 

@@ -530,19 +530,58 @@ On the page **Settings → Agent releases**, an Owner can select **Check now** a
 - The signature of the manifest matches the publisher key that this repository pins (`lib/release-publisher.json`).
 - The manifest has the path form and the expected file names.
 - The SHA-256 and the size of the ZIP, the EXE and each 20 MiB part match the signed manifest.
-- No other release in the catalog has the same version, and no other file uses the same path.
+- No other stored release has the same version, and no other file uses the same path.
 
-A release that fails a check does not go into the catalog. The page shows the reason in the table **Imports**. The daily check does not download a release again after a permanent failure until its files change. **Check now** tries every failed release again.
+A release that fails a check does not go into the catalog. The page shows the reason in the table **Failed imports**. The daily check does not download a release again after a permanent failure until its files change. **Check now** tries every failed release again.
 
-**Deactivate or delete a release:** Each row of the table **Agent releases** has a menu. **Show details** shows the facts, the changelog and the SHA-256 of the release. **Deactivate…** stops new updates with the release, and **Delete…** removes it from the catalog. Both ask for a confirmation first. To deactivate or delete the latest release, import a newer release first.
+**Release lists:** Below the state of the last check, the page has three lists:
+
+- **Failed imports** shows the newest 30 failures with their reasons. It shows only when there are failures.
+- **Imported releases** shows every stored agent and extension release, with its source and import time. When the source is not known, it shows "—".
+- **Deleted releases** shows every deleted release. It is closed at first, and it shows only when there are deleted releases.
+
+**Imported releases** and **Deleted releases** show 30 rows on each page. A failed import of the same version does not remove a stored release from **Imported releases**.
+
+**Deactivate a release:** Each row of the table **Agent releases** has a menu. **Show details** shows the facts, the changelog and the SHA-256 of the release. **Deactivate…** stops new updates with the release after a confirmation. To deactivate the latest release, import a newer release first.
+
+**Delete a release:** Only an Owner with an MFA session can delete a release. Select **Delete…** in the menu of the row, then confirm. The entry is in **Imported releases** and **Agent releases**. For an extension release, it is also on **Settings → Extensions**. The portal removes the release and its file paths immediately. Devices that already have the version keep it.
+
+You cannot delete these releases:
+
+- The latest agent release, because new installations use it.
+- The newest active release of each extension that is not a dev build, because installations and repairs use it.
+- A release with an open job. This is a job that installs the release and waits, is scheduled or runs. Wait until the job is completed, or cancel it before it starts.
+
+The audit gets the entry `Agentrelease gelöscht` or `Plugin release deleted`. The portal shows these entries as **Agent release deleted** and **Extension release deleted**.
+
+**Import a deleted release again:** All checks skip a deleted release, also when its files on GitHub change. **Check now** skips it too. There are two ways to import it again:
+
+- Open **Deleted releases** and select **Import again**. The audit gets the entry `Release import requested`. The next check imports the release, also when it is not one of the three highest versions.
+- Import a release folder with the command `import-release` (see below). This import is always deliberate.
+
+While a check runs, you cannot select **Import again**. For a dev build, turn on **Import dev builds** first.
+
+After a temporary failure, the next check tries the import again. After a permanent failure, the request ends and the release stays deleted. **Failed imports** shows the reason. When GitHub does not have the release, import it from a folder. An import again does not update a device.
+
+**After a change of the publisher key:** The portal cannot verify releases that have a signature from the old key. It does not use them for installations, updates or repairs. **Imported releases** shows them first, with the state **Not usable**. The same state also shows for a stored release with damaged data. While such a release is stored, an import of the same version fails. To replace it, do these steps:
+
+1. On **Settings → Agent releases**, find the release with the state **Not usable**.
+2. Select **Delete…** in the menu of its row, and confirm.
+3. Open **Deleted releases**, and select **Import again**. As an alternative, import a folder with the new release.
+
+The new release must have a signature from the current key. It can have the same version and the same file paths. This procedure replaces only the release in the portal, not the build on the devices. The portal refuses an update or an installation on a device that already has the same version.
 
 **Access to GitHub:** The repository `nodiverna/nodiverna` is public. The portal reads it without sign-in, and you do not configure a token. GitHub limits the requests without sign-in to 60 per hour for each IP address. A check uses one to three requests for the list of releases and one request for each file that it downloads. The list has a maximum of three pages of 100 releases, so dev builds do not hide a release. A first import of several releases can come near this limit.
 
-If GitHub limits the requests, the check stops and sends no more requests. When the list is limited, the page shows the reason in a notice above the facts. When a file download is limited, the table **Imports** shows the reason for that release. It also shows it for each other release that the check did not download. The limit resets within an hour. The next check tries these releases again, also the daily check.
+If GitHub limits the requests, the check stops and sends no more requests. When the list is limited, the page shows the reason in a notice above the facts. When a file download is limited, the table **Failed imports** shows the reason for that release. It also shows it for each other release that the check did not download. The limit resets within an hour. The next check tries these releases again, also the daily check.
 
 **Object storage:** The portal keeps the files of an imported release in its object storage (`OBJECT_STORAGE_DRIVER`), as 20 MiB chunks under `agent-releases/sha256/`. Agents download them from the portal under `/downloads/`. Agents never connect to GitHub. Include the object storage in your backup. Without these objects, the portal cannot give the files of an imported release to the agents.
 
-The catalog shows only releases whose files the portal has. After the imports, each check deletes the chunks that no release uses any more, for example the chunks of a deleted release. It keeps a chunk that is less than 24 hours old, so that a running import keeps its files. The result of the maintenance run shows the number of deleted chunks as `removedChunks`. Before an import uses a stored chunk again, it reads the chunk and compares its SHA-256. If the bytes are different, the import writes the chunk again.
+The catalog shows only releases whose files the portal has.
+
+A delete does not remove chunks. After the imports, each check deletes the chunks that no agent release and no plugin release uses any more. It deletes a chunk only when the chunk is more than 24 hours old, so that a running import keeps its files. Thus the first check after this time removes the chunks of a deleted release. Chunks that another release uses stay. If the object storage has an error, the release stays deleted, and the next check tries again.
+
+The result of the maintenance run shows the number of deleted chunks as `removedChunks`. Before an import uses a stored chunk again, it reads the chunk and compares its SHA-256. If the bytes are different, the import writes the chunk again.
 
 **No rollout:** An import only adds the release to the catalog, with the audit entry `Agent release imported from GitHub`. It never updates a device. You start an update in the device overview, as before. Only agents from 4.12.0 accept an imported release, because it has the path form.
 
@@ -564,7 +603,9 @@ These things do not change:
 - An install or a repair of an extension never uses a dev build.
 - A dev build ranks below the release of its version. A device with `4.21.5` does not get `4.21.5-dev.abc1234`. A device with the dev build gets `4.21.5` when it is imported.
 
-When you turn off the setting, the check does not import new dev builds, and devices do not get dev builds as an offer. Imported dev builds stay in the catalog. To stop an update that you planned, deactivate the dev build. The command `import-release` imports a folder with a dev build also when the setting is off.
+When you turn off the setting, the check does not import new dev builds, and devices do not get dev builds as an offer. Imported dev builds stay in the catalog. The next check also ends the requests to import deleted dev builds again.
+
+To stop an update that you planned, deactivate the dev build. The command `import-release` imports a folder with a dev build also when the setting is off.
 
 **Installations without access to GitHub:** Copy the five files of a release into one folder. Then import the folder with this command:
 
@@ -572,7 +613,9 @@ When you turn off the setting, the check does not import new dev builds, and dev
 node --env-file=.env.local scripts/selfhost.mjs import-release <dir>
 ```
 
-In Compose, mount the folder into the container and run `docker compose --env-file .env.runtime run --rm app node scripts/selfhost.mjs import-release /path/in/container`. The command needs all migrations. It does the same checks without network access and writes the audit entry `Agent release imported from a folder`. The JSON output is `{version, releaseId, status}`. For a folder with the four files of a plugin release, the command imports the plugin, and the output also has `kind` and `name`. If a file is missing or a check fails, the command stops with exit code 1 and an English message.
+In Compose, mount the folder into the container and run `docker compose --env-file .env.runtime run --rm app node scripts/selfhost.mjs import-release /path/in/container`. The command needs all migrations. It does the same checks without network access and writes the audit entry `Agent release imported from a folder`. The JSON output is `{version, releaseId, status}`. The `status` is `imported`, or `present` when the same release is already stored.
+
+For a folder with the four files of a plugin release, the command imports the plugin, and the output also has `kind` and `name`. If a file is missing or a check fails, the command stops with exit code 1 and an English message.
 
 ## Outbound connections
 

@@ -7,7 +7,10 @@
 // menu with its blocked entries and both confirmations sent through useStepUp, the details Drawer, the empty
 // state, the switch "Import dev builds" (only with the Owner's source, optimistic through useStepUp, rolled back on a
 // failure) and the neutral "Dev build" tag of dev builds (table, drawer, imports; never "Latest"), and source guards
-// (no window.confirm, DetailDrawer, shadcn, ErrorNote, KPI style or English literals).
+// (no window.confirm, DetailDrawer, shadcn, ErrorNote, KPI style or English literals). The three lists of the card
+// (failed imports, imported and deleted releases) with their order, columns, paging and empty state, the releases the
+// catalog refuses (tile, pill and one notice), the shared delete flow for both kinds (blocked reasons, endpoint, one
+// request, MFA, errors), "Import again" in every state, and the focus that stays in its section.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,13 +25,18 @@ const compile=file=>ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOpt
 class ApiError extends Error{constructor(message,status,code){super(message);this.status=status;this.code=code;}}
 const stepUpRules=await import('../../../lib/step-up.ts'),codes=await import('../../../lib/errors/codes.ts'),tableSort=await import('../../../ui/base/table-sort.ts');
 const releaseVersion=await import('../../../runtime/release-version.mjs');
+const {releaseImportReasonText}=await import('../../../runtime/release-import.mjs');
+const {pageWindow}=await import('../../../ui/kit/data-table-model.ts');
 
 const releases=[
  {id:'latest',version:'4.9.0',sha256:'a'.repeat(64),size:5*1048576,createdAt:10,active:true,latest:true,changelog:null},
  {id:'older',version:'4.8.0',sha256:'b'.repeat(64),size:100,createdAt:5,active:true,latest:false,changelog:{features:['Neue Funktion'],fixes:[]}},
  {id:'disabled',version:'4.10.0-rc',sha256:'c'.repeat(64),size:2048,createdAt:1,active:false,latest:false,changelog:null},
 ];
-const view=(overrides={})=>({repository:'nodiverna/nodiverna',state:'idle',lastStartedAt:1000,lastFinishedAt:2000,lastError:null,devBuilds:false,imports:[],...overrides});
+const view=(overrides={})=>({repository:'nodiverna/nodiverna',state:'idle',lastStartedAt:1000,lastFinishedAt:2000,lastError:null,devBuilds:false,imports:[],failures:[],deleted:[],...overrides});
+const failure=(tag,reason,extra={})=>({tag,kind:'agent',version:tag.split('-v').at(-1),source:'github',reason:`serverMessage.releaseImport.${reason}`,attemptedAt:1500,...extra});
+const imported=(tag,extra={})=>({tag,kind:tag.startsWith('plugin-')?'plugin':'agent',version:tag.split('-v').at(-1),releaseId:'id-'+tag,source:'github',importedAt:1000,verified:true,deleteBlocked:null,...extra});
+const removed=(tag,extra={})=>({tag,kind:tag.startsWith('plugin-')?'plugin':'agent',version:tag.split('-v').at(-1),deletedAt:1200,reimportRequested:false,...extra});
 
 /** The page with fake hooks; get answers GET /api/releases, post the POSTs. */
 function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:true})}={}){
@@ -37,13 +45,14 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  const hooks={
   useState(initial){const index=cursor++;cells[index]??={value:typeof initial==='function'?initial():initial};return [cells[index].value,next=>{const value=typeof next==='function'?next(cells[index].value):next;if(!Object.is(value,cells[index].value)){cells[index].value=value;dirty=true;}}];},
   useRef(initial){const index=cursor++;cells[index]??={value:{current:initial}};return cells[index].value;},
+  useLayoutEffect(){cursor++;},
   useCallback(fn,deps){const index=cursor++,old=cells[index];if(changed(old,deps))cells[index]={deps,value:fn};return cells[index].value;},
   useEffect(fn,deps){const index=cursor++,old=cells[index];if(changed(old,deps))effects.push(()=>{old?.cleanup?.();cells[index]={deps,cleanup:fn()};});},
  };
  const jsx=(type,props)=>typeof type==='function'?type(props??{}):({type,props:props??{}});
  const toast={success:text=>toasts.push(['success',text]),error:text=>toasts.push(['error',text])};
  const api=async(url,payload)=>{calls.push({url,payload});return payload?post(payload):get();};
- const kit={Btn:'Btn',Card:'Card',CopyValue:'CopyValue',Drawer:'Drawer',Facts:'Facts',IconTile:'IconTile',Menu:'Menu',Notice:'Notice',SettingsPage:'SettingsPage',StatusPill:'StatusPill',
+ const kit={Btn:'Btn',Card:'Card',CopyValue:'CopyValue',Disclosure:'Disclosure',Drawer:'Drawer',Facts:'Facts',IconTile:'IconTile',Menu:'Menu',Notice:'Notice',SettingsPage:'SettingsPage',StatusPill:'StatusPill',
   exactTime:value=>'exact:'+value,relativeTime:(value,now)=>'ago:'+(now-value)};
  const modules={};
  const load=(file,extra={})=>{
@@ -54,9 +63,10 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
    if(id==='react')return hooks;if(id==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'Fragment'};
    if(id==='lucide-react')return new Proxy({}, {get:(_target,key)=>String(key)});if(id.endsWith('.css'))return {};
    const shared={'sonner':{toast},'@/ui/base/clock-store':{useClockNow:pinned=>pinned??Date.now(),consoleClock:{now:()=>Date.now()}},'@/ui/base/api':{api,ApiError,message:error=>error.message},'@/ui/session/mfa-step-up':{MfaStepUp:'MfaStepUp'},'@/ui/kit/kit':kit,
-    '@/ui/kit/confirm-dialog':{ConfirmDialog:'ConfirmDialog'},'@/ui/kit/data-table':{DataTable:'DataTable'},'@/ui/kit/field':{Field:'Field',Switch:'Switch'},'@/lib/agent-update-state':{isDevVersion:releaseVersion.isDevVersion},
+    '@/ui/kit/confirm-dialog':{ConfirmDialog:'ConfirmDialog'},'@/ui/kit/data-table':{DataTable:'DataTable',pageWindow,returnsFocusToTrigger:()=>true},'@/ui/kit/field':{Field:'Field',Switch:'Switch'},'@/lib/agent-update-state':{isDevVersion:releaseVersion.isDevVersion},
     '@/lib/step-up':stepUpRules,'@/lib/errors/codes':codes,'@/ui/base/table-sort':tableSort,'@/lib/i18n/format':formatModule,
-    '@/ui/session/step-up-retry':()=>load('ui/session/step-up-retry.ts',{'@/ui/base/api':{message:error=>error.message}}),'@/ui/shell/page-frame':()=>load('ui/shell/page-frame.ts'),'@/ui/settings/release-source':()=>load('ui/settings/release-source.tsx')};
+    '@/ui/session/step-up-retry':()=>load('ui/session/step-up-retry.ts',{'@/ui/base/api':{message:error=>error.message}}),'@/ui/shell/page-frame':()=>load('ui/shell/page-frame.ts'),'@/ui/settings/release-source':()=>load('ui/settings/release-source.tsx'),
+    '@/ui/settings/release-delete-dialog':()=>load('ui/settings/release-delete-dialog.tsx'),'@/ui/settings/use-release-delete':()=>load('ui/settings/use-release-delete.ts'),'@/ui/kit/use-kept-focus':()=>load('ui/kit/use-kept-focus.ts')};
    const found=shared[id];if(found)return typeof found==='function'?found():found;
    throw Error('Unexpected import '+id);
   };
@@ -72,11 +82,12 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  async function settle(){for(let n=0;n<20;n++){await new Promise(resolve=>setImmediate(resolve));if(dirty||effects.length)render();}}
  const find=predicate=>nodes().find(predicate);
  render();
- return {props,calls,toasts,intervals,page,render,settle,find,nodes,text:node=>text(node??tree),
+ return {props,calls,toasts,intervals,page,load,render,settle,find,nodes,text:node=>text(node??tree),
   posts:()=>calls.filter(call=>call.payload).map(call=>call.payload),gets:()=>calls.filter(call=>!call.payload).length,
   primary:()=>headers.at(-1),settings:()=>find(node=>node.type==='SettingsPage'),
   table:()=>find(node=>node.type==='DataTable'&&node.props.label===de('releases.title')),
   imports:()=>find(node=>node.type==='DataTable'&&node.props.label===de('releaseSource.importsCaption')),
+  failures:()=>find(node=>node.type==='DataTable'&&node.props.label===de('releaseSource.failuresCaption')),deleted:()=>find(node=>node.type==='DataTable'&&node.props.label===de('releaseSource.deleted')),
   confirm:()=>find(node=>node.type==='ConfirmDialog'&&node.props.open),dialogs:()=>nodes().filter(node=>node.type==='MfaStepUp'),
   openDialog:()=>nodes().find(node=>node.type==='MfaStepUp'&&node.props.open),
   periods:()=>[...intervals.values()].map(entry=>entry.ms)};
@@ -123,24 +134,24 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
 
 // ---- The release source card ----
 {
- let ui=harness({get:async()=>({releases,source:view({imports:[{tag:'agent-v4.12.1',version:'4.12.1',source:'github',status:'failed',reason:'serverMessage.releaseImport.signatureInvalid',releaseId:null,attemptedAt:1500}]})})});await ui.settle();
+ let ui=harness({get:async()=>({releases,source:view({failures:[failure('agent-v4.12.1','signatureInvalid')]})})});await ui.settle();
  const card=ui.find(node=>node.type==='Card'&&node.props.title===de('releaseSource.title'));
  const body=ui.nodes(card),order=body.filter(node=>['StatusPill','Notice','Facts','form','DataTable'].includes(node.type)).map(node=>node.type);
- check(order,['StatusPill','Facts','DataTable'],'idle: the state pill leads, then the facts and the imports');
+ check(order,['StatusPill','Facts','DataTable','DataTable'],'idle: the state pill leads, then the facts, the failed imports and the imported releases');
  check(body.filter(node=>['Field','form','ConfirmDialog','MfaStepUp','input'].includes(node.type)).map(node=>node.type),[],'no token Field, form, input, ConfirmDialog or MfaStepUp in the card');
  check(ui.nodes().filter(node=>node.type==='Btn'&&/token/i.test([node.props.children].flat().join(''))).length,0,'no Save token or Remove token button');
- check(ui.dialogs().length,2,'the page keeps one MfaStepUp for the retire flow of the release table and one for the dev builds switch');
+ check(ui.dialogs().length,4,'the page has one MfaStepUp each for delete, deactivate, import again and the dev builds switch');
  const facts=body.find(node=>node.type==='Facts');
  check(facts.props.items.map(item=>[item.id,item.mono??false]),[['lastCheck',false],['source',true]],'Last check and Source (mono) as Facts');
  const last=facts.props.items[0];
  check([last.value.type,/^ago:\d+$/.test(last.value.props.children),last.value.props.dateTime,last.hint],['time',true,new Date(2000).toISOString(),'exact:2000'],'Last check: the relative time (to the load), the exact time as hint');
- const imports=ui.imports();
- check([imports.props.cards,imports.props.empty.title,imports.props.rows.length],[true,de('releaseSource.emptyTitle'),1],'the imports are a DataTable with cards and the existing empty state');
- ok(String(imports.props.columns.find(column=>column.id==='details').cell(imports.props.rows[0])).includes(de('serverMessage.releaseImport.signatureInvalid')),'an import row shows its reason text');
+ const imports=ui.imports(),failures=ui.failures();
+  check([imports.props.cards,imports.props.rows,imports.props.empty.title,imports.props.empty.children],[true,[],de('releaseSource.emptyTitle'),de('releaseSource.emptyBody')],'no imported release: the empty state shows although a failed import is listed');
+  ok(String(failures.props.columns.find(column=>column.id==='details').cell(failures.props.rows[0])).includes(de('serverMessage.releaseImport.signatureInvalid')),'a failed row shows its reason text');
  ok(ui.text(card).includes(de('releaseSource.noRollout')),'the no-rollout note');
  // An extension import row carries the tag Extension (releaseSource.extensionTag), never Plugin.
  {
-  const row={tag:'plugin-dhcp-v1.1.0',kind:'plugin',version:'1.1.0',status:'imported',source:'github',reason:null,attemptedAt:1000};
+  const row=imported('plugin-dhcp-v1.1.0');
   const cell=imports.props.columns.find(column=>column.id==='version').cell(row);
   check([ui.text(cell).replace(/\s+/g,' ').trim(),translate('en','releaseSource.extensionTag'),de('releaseSource.extensionTag')],['plugin-dhcp-v1.1.0 '+de('releaseSource.extensionTag'),'Extension','Erweiterung'],'the extension row tag');
  }
@@ -150,12 +161,12 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  ok(ui.text(failed[1]).includes(de('serverMessage.releaseImport.notFound')),'the failure reason');
  check(ui.nodes(ui.find(node=>node.type==='Card'&&node.props.title===de('releaseSource.title'))).filter(node=>['StatusPill','Notice','Facts','DataTable'].includes(node.type)).map(node=>node.type),['StatusPill','Notice','Facts','DataTable'],'failed: pill, notice, facts, imports');
  // A list that GitHub rate limited: the notice says what happened and when it recovers.
- ui=harness({get:async()=>({releases,source:view({state:'failed',lastError:'serverMessage.releaseImport.rateLimited',imports:[{tag:'agent-v4.13.0',version:'4.13.0',source:'github',status:'failed',reason:'serverMessage.releaseImport.rateLimited',releaseId:null,attemptedAt:1500}]})})});await ui.settle();
+ ui=harness({get:async()=>({releases,source:view({state:'failed',lastError:'serverMessage.releaseImport.rateLimited',failures:[failure('agent-v4.13.0','rateLimited')]})})});await ui.settle();
  ok(ui.text(ui.find(node=>node.type==='Notice')).includes(de('serverMessage.releaseImport.rateLimited')),'the rate-limit notice');
- const limited=ui.imports();
+ const limited=ui.failures();
  check(limited.props.columns.find(column=>column.id==='details').cell(limited.props.rows[0]),de('serverMessage.releaseImport.rateLimited'),'a rate-limited import row shows the German rateLimited text in Details');
  check(de('serverMessage.releaseImport.rateLimited'),'GitHub begrenzt die Anfragen dieses Portals gerade. Das Limit wird innerhalb einer Stunde zurückgesetzt, und die nächste Prüfung versucht es erneut.','the German rateLimited text');
- check(limited.props.columns.find(column=>column.id==='details').cell({...limited.props.rows[0],status:'imported',reason:null}),'—','a row without a reason shows —');
+ check(limited.props.columns.find(column=>column.id==='details').cell({...limited.props.rows[0],reason:null}),'—','a row without a reason shows —');
  ui=harness({get:async()=>({releases,source:view({lastStartedAt:null,lastFinishedAt:null})})});await ui.settle();
  check(ui.find(node=>node.type==='Facts').props.items[0].value,de('releaseSource.never'),'Never without a check');
 }
@@ -186,9 +197,8 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  check([ui.toasts,ui.find(node=>node.type==='Switch').props.checked],[[['error','Nicht erlaubt.']],false],'the error toast; the source stays off');
  // The Dev build tag: table (never Latest), drawer description, import rows.
  const dev={id:'dev',version:'4.10.0-dev.abc1234',sha256:'d'.repeat(64),size:300,createdAt:20,active:true,latest:false,dev:true,changelog:{features:['Dev build from commit abc1234.'],fixes:[]}};
- const imported={tag:'agent-v4.10.0-dev.abc1234',kind:'agent',version:'4.10.0-dev.abc1234',status:'imported',source:'github',reason:null,attemptedAt:1000};
- const pluginDev={tag:'plugin-dns-v1.0.4-dev.abc1234',kind:'plugin',version:'1.0.4-dev.abc1234',status:'imported',source:'github',reason:null,attemptedAt:1000};
- ui=harness({get:async()=>({releases:[dev,...releases],source:view({devBuilds:true,imports:[imported,pluginDev]})})});await ui.settle();
+ const agentDev=imported('agent-v4.10.0-dev.abc1234'),pluginDev=imported('plugin-dns-v1.0.4-dev.abc1234');
+ ui=harness({get:async()=>({releases:[dev,...releases],source:view({devBuilds:true,imports:[agentDev,pluginDev]})})});await ui.settle();
  const table=ui.table(),version=row=>ui.text(table.props.columns.find(column=>column.id==='version').cell(row)).replace(/\s+/g,' ').trim();
  check([version(dev),version(releases[0]),version(releases[1])],[`4.10.0-dev.abc1234 ${de('releases.devBuild')}`,`4.9.0 ${de('releases.latest')}`,'4.8.0'],'the Dev build tag after the version; Latest stays on the release');
  const tags=ui.nodes(table.props.columns.find(column=>column.id==='version').cell(dev)).filter(node=>node.type==='span'&&String(node.props.className).includes('sdx-tag'));
@@ -197,8 +207,8 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  table.props.onOpen(dev);ui.render();
  check(ui.text(ui.find(node=>node.type==='Drawer').props.description).trim(),de('releases.devBuild'),'the drawer description is the Dev build tag');
  const importCell=row=>ui.text(ui.imports().props.columns.find(column=>column.id==='version').cell(row)).replace(/\s+/g,' ').trim();
- check([importCell(imported),importCell(pluginDev)],[`4.10.0-dev.abc1234 ${de('releases.devBuild')}`,`plugin-dns-v1.0.4-dev.abc1234 ${de('releaseSource.extensionTag')} ${de('releases.devBuild')}`],'the import rows of dev builds carry the tag');
- check(importCell({...imported,version:'4.10.0',tag:'agent-v4.10.0'}),'4.10.0','a release import row has no tag');
+ check([importCell(agentDev),importCell(pluginDev)],[`4.10.0-dev.abc1234 ${de('releases.devBuild')}`,`plugin-dns-v1.0.4-dev.abc1234 ${de('releaseSource.extensionTag')} ${de('releases.devBuild')}`],'the import rows of dev builds carry the tag');
+ check(importCell(imported('agent-v4.10.0')),'4.10.0','a release import row has no tag');
 }
 
 // ---- The agent releases table, the row menu, the confirmations and the drawer ----
@@ -217,17 +227,18 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  const menu=cell('actions',releases[1]);
  check([menu.type,menu.props.label],['Menu',de('releases.actionsFor',{version:'4.8.0'})],'the row Menu');
  // the entries and their blocked reasons.
- const t=(key,params)=>de(key,params),entries=release=>ui.page.releaseMenu(release,{busy:false,t,onDetails(){},onRetire(){}});
+ const t=(key,params)=>de(key,params),entries=release=>ui.page.releaseMenu(release,{busy:false,t,onDetails(){},onDisable(){},onDelete(){}});
  check(entries(releases[1]).map(entry=>entry.id),['details','disable','separator','delete'],'Show details, Disable…, a separator, Delete…');
  check(entries(releases[1]).filter(entry=>entry.label).map(entry=>[entry.label,entry.danger??false,entry.blocked]),[[de('releases.menu.details'),false,undefined],[de('releases.menu.disable'),false,undefined],[de('releases.menu.delete'),true,undefined]],'the labels; Delete is danger');
  check(entries(releases[2]).map(entry=>entry.id),['details','separator','delete'],'Disable only while active');
- check(entries(releases[0]).filter(entry=>entry.blocked).map(entry=>[entry.id,entry.blocked]),[['disable',de('releases.latestBlocked')],['delete',de('releases.latestBlocked')]],'the latest release: Disable and Delete blocked with releases.latestBlocked');
- check(ui.page.releaseMenu(releases[1],{busy:true,t,onDetails(){},onRetire(){}}).filter(entry=>entry.blocked).map(entry=>entry.blocked),[de('kit.busy'),de('kit.busy')],'blocked with kit.busy while a request runs');
+ check(entries({...releases[0],deleteBlocked:'latest'}).filter(entry=>entry.blocked).map(entry=>[entry.id,entry.blocked]),[['disable',de('releases.latestBlocked')],['delete',de('releases.deleteLatestBlocked')]],'the latest release: Deactivate keeps its reason, Delete has its own');
+  check(entries({...releases[1],deleteBlocked:'inUse'}).filter(entry=>entry.blocked).map(entry=>[entry.id,entry.blocked]),[['delete',de('releases.deleteInUse')]],'open updates block only Delete');
+ check(ui.page.releaseMenu(releases[1],{busy:true,t,onDetails(){},onDisable(){},onDelete(){}}).filter(entry=>entry.blocked).map(entry=>entry.blocked),[de('kit.busy'),de('kit.busy')],'blocked with kit.busy while a request runs');
  // Disable: the default-tone confirmation, then the request, the toast and a reload.
  ui=harness({get:async()=>({releases,source:view()}),post:async()=>({ok:true})});await ui.settle();
  ui.table().props.columns.find(column=>column.id==='actions').cell(releases[1]).props.entries.find(entry=>entry.id==='disable').onSelect();ui.render();
  let confirm=ui.confirm();
- check([confirm.props.tone,confirm.props.title,confirm.props.body,confirm.props.confirmLabel,ui.posts().length],['default',de('releases.disable.title',{version:'4.8.0'}),de('releases.disable.body'),de('releases.disable.confirm'),0],'Disable asks first, default tone');
+ check([confirm.props.tone??'default',confirm.props.title,confirm.props.body,confirm.props.confirmLabel,ui.posts().length],['default',de('releases.disable.title',{version:'4.8.0'}),de('releases.disable.body'),de('releases.disable.confirm'),0],'Disable asks first, default tone');
  confirm.props.onConfirm();ui.render();await ui.settle();
  check([ui.posts(),ui.toasts.at(-1),ui.gets()],[[{action:'disable',releaseId:'older',confirm:true}],['success',de('releases.disabled.toast',{version:'4.8.0'})],2],'the request, the toast and the reload');
  // Delete: danger; a server that asks for a new proof opens MfaStepUp, and the proof resends once.
@@ -257,6 +268,148 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  check([ui.table().props.rows,ui.table().props.empty.icon,ui.table().props.empty.title,ui.table().props.empty.children],[[],'PackageOpen',de('releases.emptyTitle'),de('releases.emptyOwner')],'the empty state releases.emptyTitle and releases.emptyOwner');
 }
 
+// ---- The three lists of the release source card ----
+{
+ const imports=[imported('agent-v4.20.0',{verified:false,source:null}),imported('plugin-dhcp-v1.1.2'),imported('agent-v4.21.0',{source:'folder',deleteBlocked:'latest'})];
+ const ui=harness({get:async()=>({releases,source:view({state:'failed',lastError:'serverMessage.releaseImport.notFound',imports,failures:[failure('agent-v4.20.0','versionConflict')],deleted:[removed('plugin-dns-v1.0.5')]})})});await ui.settle();
+ const card=ui.find(node=>node.type==='Card'&&node.props.title===de('releaseSource.title')),body=ui.nodes(card);
+ check(body.filter(node=>['StatusPill','Notice','Facts','Switch','p','h3','Disclosure','DataTable'].includes(node.type)).map(node=>node.type==='h3'?node.props.children:node.type==='Notice'?node.props.tone:node.type==='DataTable'?node.props.label:node.type),
+  ['StatusPill','danger','Facts','Switch','p',de('releaseSource.failures'),de('releaseSource.failuresCaption'),de('releaseSource.imports'),'warning',de('releaseSource.importsCaption'),'Disclosure',de('releaseSource.deleted')],'state pill, failure notice, facts, switch, note, failed imports, imported releases, deleted releases');
+ const heads=table=>table.props.columns.map(column=>[column.label,column.hideLabel??false]);
+ check(heads(ui.failures()),[['Version',false],['Details',false],[de('releaseSource.col.checked'),false]],'Failed imports: Version, Details, Checked');
+ check(heads(ui.imports()),[['Version',false],[de('releaseSource.source'),false],[de('extensions.releases.col.imported'),false],[de('fleet.col.actions'),true]],'Imported releases: Version, Source, Imported and the row menu, no result column');
+ check(heads(ui.deleted()),[['Version',false],[de('releaseSource.deletedAt'),false],[de('fleet.col.actions'),true]],'Deleted releases: Version, Deleted and the action');
+ for(const table of [ui.failures(),ui.imports(),ui.deleted()])check([table.props.cards,table.props.variant,typeof table.props.entranceId],[true,'flush','string'],`${table.props.label}: a flush DataTable with cards`);
+ const cell=(table,column,row)=>table.props.columns.find(item=>item.id===column).cell(row);
+ check(imports.map(row=>cell(ui.imports(),'source',row)),['—',de('releaseSource.origin.github'),de('releaseSource.origin.folder')],'a null source shows —');
+ check(imports.map(row=>ui.nodes(cell(ui.imports(),'version',row)).filter(node=>node.type==='IconTile').map(node=>[node.props.icon,node.props.tone])),[[['AlertTriangle','warning']],[['PackageCheck','success']],[['PackageCheck','success']]],'one tile per row: warning while not usable, else success');
+ check(ui.nodes(cell(ui.failures(),'version',ui.failures().props.rows[0])).filter(node=>node.type==='IconTile').map(node=>[node.props.icon,node.props.tone]),[['AlertTriangle','danger']],'a danger tile per failed row');
+ check([ui.failures().props.rows[0].tag,ui.imports().props.rows[0].tag],['agent-v4.20.0','agent-v4.20.0'],'the same tag in both lists');
+ // The state "Not usable" of both kinds: text in a warning pill next to the version, with the other tags and the menu.
+ for(const row of [imports[0],imported('plugin-dhcp-v1.1.2-dev.abc1234',{verified:false})]){
+  const version=cell(ui.imports(),'version',row);
+  check(ui.nodes(version).filter(node=>node.type==='StatusPill').map(node=>[node.props.kind,node.props.size,node.props.children]),[['warning','sm',de('releaseSource.unverified')]],`${row.tag}: the pill`);
+  if(row.kind==='plugin')check(ui.text(version).replace(/\s+/g,' ').trim(),`${row.tag} ${de('releaseSource.extensionTag')} ${de('releases.devBuild')} ${de('releaseSource.unverified')}`,'its other tags stay');
+  const menu=cell(ui.imports(),'actions',row);
+  check([menu.props.label,menu.props.entries.map(entry=>[entry.label,entry.danger,entry.blocked])],[de('releases.actionsFor',{version:row.kind==='plugin'?row.tag:row.version}),[[de('releases.menu.delete'),true,undefined]]],`${row.tag}: its menu with Delete…`);
+ }
+ // The blocked reasons of both kinds, then kit.busy.
+ const {deleteBlockedReason}=ui.load('ui/settings/use-release-delete.ts'),t=(key,params)=>de(key,params);
+ check(['agent','plugin'].flatMap(kind=>['latest','inUse',null].map(value=>deleteBlockedReason(kind,value,true,t))),[de('releases.deleteLatestBlocked'),de('releases.deleteInUse'),de('kit.busy'),de('extensions.releases.deleteLatestBlocked'),de('extensions.releases.deleteInUse'),de('kit.busy')],'the rule first, then the running request');
+ check(cell(ui.imports(),'actions',imports[2]).props.entries[0].blocked,de('releases.deleteLatestBlocked'),'Delete… stays in the menu with its reason');
+ const notice=()=>ui.nodes().filter(node=>node.type==='Notice'&&node.props.tone==='warning').map(node=>[node.props.icon,node.props.children]);
+ check(notice(),[['AlertTriangle',de('releaseSource.unverifiedNotice',{count:1})]],'one warning notice above the table');
+ check([1,2].map(count=>translate('en','releaseSource.unverifiedNotice',{count})),['Nodiverna cannot verify 1 imported release. It is not available for new installs or updates. Delete it, then choose “Import again” to get this version from GitHub.','Nodiverna cannot verify 2 imported releases. They are not available for new installs or updates. Delete them, then choose “Import again” for each version you need from GitHub.'],'singular and plural');
+ check([translate('en','releaseSource.unverified'),de('releaseSource.unverified')],['Not usable','Nicht verwendbar'],'the pill in both catalogs');
+ check([translate('en','serverMessage.releaseImport.versionConflict'),de('serverMessage.releaseImport.versionConflict'),releaseImportReasonText.versionConflict],['A different release with this version is already imported. Delete it in Settings → Agent releases, then import this version again.','Ein anderes Release mit dieser Version ist bereits importiert. Lösche es unter Einstellungen → Agent-Releases und importiere diese Version dann erneut.','A different release with this version is already imported. Delete it in Settings → Agent releases, then import this version again.'],'the version conflict says how to replace the release, on the page and in the CLI');
+ check(releaseImportReasonText.releaseMissing,translate('en','serverMessage.releaseImport.releaseMissing'),'the CLI uses the English releaseMissing text');
+ for(const file of ['en','de'])ok(!/Already in the catalog|Schon im Katalog|releaseSource\.status\.|releaseSource\.col\.result/.test(fs.readFileSync(`lib/i18n/messages/${file}.ts`,'utf8')),`${file}: the result texts are gone`);
+ const plain=harness({get:async()=>({releases,source:view({imports:[imports[1]]})})});await plain.settle();
+ check([plain.failures(),plain.deleted(),plain.nodes().filter(node=>node.type==='Notice'||node.type==='Disclosure').length],[undefined,undefined,0],'no failed or deleted list without rows, and no notice when every release is verified');
+}
+// ---- Paging: 30 rows per page, kept by a poll and clamped ----
+{
+ let imports=Array.from({length:61},(_,n)=>imported(`agent-v5.0.${n}`,n?{}:{verified:false})),deleted=Array.from({length:31},(_,n)=>removed(`agent-v6.0.${n}`));
+ const ui=harness({get:async()=>({releases,source:view({imports,deleted})})});await ui.settle();
+ const poll=async()=>{[...ui.intervals.values()][0].fn();await ui.settle();};
+ const state=table=>[table.props.pagination.page,table.props.pagination.pageSize,table.props.pagination.total,table.props.rows[0]?.tag,table.props.rows.length];
+ check([state(ui.imports()),state(ui.deleted())],[[1,30,61,'agent-v5.0.0',30],[1,30,31,'agent-v6.0.0',30]],'30 rows on the first pages');
+ ui.imports().props.pagination.onPage(3);ui.deleted().props.pagination.onPage(2);ui.render();
+ check([state(ui.imports()),state(ui.deleted())],[[3,30,61,'agent-v5.0.60',1],[2,30,31,'agent-v6.0.30',1]],'the last row of each list can be reached; the lists page on their own');
+ check(ui.find(node=>node.type==='Notice').props.children,de('releaseSource.unverifiedNotice',{count:1}),'the notice counts a release on another page');
+ ui.find(node=>node.type==='Disclosure').props.onOpenChange(true);ui.render();
+ imports=[...imports];deleted=[...deleted];await poll();
+ check([ui.imports().props.pagination.page,ui.deleted().props.pagination.page,ui.find(node=>node.type==='Disclosure').props.open],[3,2,true],'a poll keeps both pages and the open disclosure');
+ imports=imports.slice(0,60);deleted=deleted.slice(0,30);await poll();
+ check([state(ui.imports()),state(ui.deleted())],[[2,30,60,'agent-v5.0.30',30],[1,30,30,'agent-v6.0.0',30]],'a removed last row clamps the page');
+ const key=ui.imports().props.rowKey;
+ check([key(imported('agent-v1.0.0',{releaseId:'x'})),key(imported('plugin-dhcp-v1.0.0',{releaseId:'x'}))],['agent:x','plugin:x'],'the row key is the kind and the release id');
+}
+// ---- The shared delete flow of both kinds ----
+{
+ const rows=[imported('agent-v4.8.0',{releaseId:'older'}),imported('plugin-dhcp-v1.1.2',{releaseId:'ext'})];
+ const open=(ui,index)=>{ui.imports().props.columns.find(column=>column.id==='actions').cell(ui.imports().props.rows[index]).props.entries[0].onSelect();ui.render();return ui.confirm();};
+ for(const [index,endpoint,label] of [[0,'/api/releases','4.8.0'],[1,'/api/plugins','plugin-dhcp-v1.1.2']]){
+  let answer;
+  const ui=harness({get:async()=>({releases,source:view({imports:rows})}),post:()=>new Promise(resolve=>{answer=()=>resolve({ok:true});})});await ui.settle();
+  let confirm=open(ui,index);
+  check([confirm.props.tone,confirm.props.title,confirm.props.body,confirm.props.confirmLabel,confirm.props.lines],['danger',de('releases.delete.title',{version:label}),de('releases.delete.body'),de('releases.delete.confirm'),undefined],`${label}: the question`);
+  confirm.props.onOpenChange(false);ui.render();
+  check([ui.confirm(),ui.posts()],[undefined,[]],`${label}: Cancel sends nothing`);
+  ui.table().props.onOpen(releases[1]);ui.render();
+  confirm=open(ui,index);
+  confirm.props.onConfirm();ui.render();ui.confirm().props.onConfirm();ui.confirm().props.onOpenChange(false);ui.render();
+  check([ui.confirm().props.busy,ui.calls.filter(call=>call.payload).map(call=>[call.url,call.payload])],[true,[[endpoint,{action:'delete',releaseId:rows[index].releaseId,confirm:true}]]],`${label}: the running delete shows, stays open and is sent once to ${endpoint}`);
+  check([ui.imports().props.rows.length,ui.imports().props.columns.at(-1).cell(rows[0]).props.entries[0].blocked,ui.find(node=>node.type==='Drawer').props.open],[2,de('kit.busy'),true],`${label}: nothing goes before the answer; the other menus wait`);
+  const gets=ui.gets();answer();await ui.settle();
+  check([ui.confirm(),ui.toasts,ui.gets()-gets,ui.find(node=>node.type==='Drawer').props.open],[undefined,[['success',de('releases.deleted.toast',{version:label})]],1,index===1],`${label}: the toast, the reload and the details of that release close`);
+ }
+ // MFA: the dialog opens, cancel keeps the release, and the proof sends the same request once more.
+ const ui=harness({get:async()=>({releases,source:view({imports:rows})}),post:async payload=>{if(!payload.managementToken)throw new ApiError('MFA',403,'MFA_STEP_UP_REQUIRED');return {ok:true};}});await ui.settle();
+ open(ui,1).props.onConfirm();ui.render();await ui.settle();
+ check([!!ui.openDialog(),ui.confirm().props.busy],[true,false],'an ended MFA session opens MfaStepUp above the question');
+ ui.openDialog().props.onClose();ui.render();await ui.settle();
+ check([ui.confirm(),ui.toasts,ui.imports().props.rows.length,ui.posts().length],[undefined,[],2,1],'cancelling keeps the release');
+ open(ui,1).props.onConfirm();ui.render();await ui.settle();
+ ui.openDialog().props.onVerified({managementToken:'fresh'});ui.render();await ui.settle();
+ check([ui.calls.filter(call=>call.payload).at(-1),ui.toasts.length],[{url:'/api/plugins',payload:{action:'delete',releaseId:'ext',confirm:true,managementToken:'fresh'}},1],'the same request with the proof');
+ // An error: the server's text and a reload that brings the changed reason.
+ let blocked=null;
+ const failing=harness({get:async()=>({releases,source:view({imports:[{...rows[0],deleteBlocked:blocked}]})}),post:async()=>{blocked='inUse';throw new ApiError('Updates laufen.',409,'CONFLICT');}});await failing.settle();
+ open(failing,0).props.onConfirm();failing.render();await failing.settle();
+ check([failing.confirm(),failing.toasts,failing.imports().props.columns.at(-1).cell(failing.imports().props.rows[0]).props.entries[0].blocked],[undefined,[['error','Updates laufen.']],de('releases.deleteInUse')],'a failure shows the error and the new blocked reason');
+}
+// ---- Import again ----
+{
+ let source=view({deleted:[removed('agent-v4.7.0'),removed('plugin-dns-v1.0.5'),removed('agent-v4.9.0-dev.abc1234')]}),answer,fail=false,mfa=false;
+ const ui=harness({get:async()=>({releases,source}),post:payload=>new Promise((resolve,reject)=>{answer=()=>{
+  if(mfa&&!payload.managementToken)return reject(new ApiError('MFA',403,'MFA_STEP_UP_REQUIRED'));
+  if(fail)return reject(new ApiError('Es läuft bereits eine Prüfung.',409,'CONFLICT'));
+  source={...source,state:'queued',deleted:source.deleted.map(row=>row.tag===payload.tag?{...row,reimportRequested:true}:row)};resolve({source});
+ };})});await ui.settle();
+ const action=tag=>ui.deleted().props.columns.at(-1).cell(ui.deleted().props.rows.find(row=>row.tag===tag));
+ const state=tag=>{const node=action(tag);return node.type==='StatusPill'?[node.props.kind,node.props.children]:[node.props.loading,node.props.blocked];};
+ const button=action('plugin-dns-v1.0.5');
+ check([button.type,button.props.size,button.props.variant,button.props.children,button.props['aria-label']],['Btn','sm',undefined,de('releaseSource.reimport'),de('releaseSource.reimportLabel',{version:'plugin-dns-v1.0.5'})],'a secondary small button with its name');
+ ok(button.props['aria-label'].startsWith(button.props.children),'the accessible name starts with the visible text');
+ check([state('agent-v4.7.0'),state('agent-v4.9.0-dev.abc1234')],[[false,undefined],[false,de('releaseSource.reimportDevBlocked')]],'a dev build waits for the switch');
+ button.props.onClick();ui.render();
+ check([state('plugin-dns-v1.0.5'),state('agent-v4.7.0')],[[true,de('kit.busy')],[false,de('kit.busy')]],'without a confirmation: loading, and the others wait');
+ check([ui.confirm(),ui.posts()],[undefined,[{action:'reimport',tag:'plugin-dns-v1.0.5'}]],'the request');
+ answer();await ui.settle();
+ check([state('plugin-dns-v1.0.5'),ui.toasts.at(-1),state('agent-v4.7.0')],[['waiting',de('releaseSource.reimportRequested')],['success',de('releaseSource.reimportToast',{version:'plugin-dns-v1.0.5'})],[false,undefined]],'the pill instead of the button, the toast, and a queued check blocks nothing');
+ [...ui.intervals.values()][0].fn();await ui.settle();
+ check(state('plugin-dns-v1.0.5'),['waiting',de('releaseSource.reimportRequested')],'the pill stays after a reload');
+ fail=true;action('agent-v4.7.0').props.onClick();ui.render();answer();await ui.settle();
+ check([ui.toasts.at(-1),state('agent-v4.7.0')],[['error','Es läuft bereits eine Prüfung.'],[false,undefined]],'a failure shows the error and the button works again');
+ fail=false;mfa=true;action('agent-v4.7.0').props.onClick();ui.render();answer();await ui.settle();
+ check([!!ui.openDialog(),state('agent-v4.7.0')[0]],[true,true],'MFA: the dialog, the button keeps loading');
+ ui.openDialog().props.onClose();ui.render();await ui.settle();
+ check(state('agent-v4.7.0'),[false,undefined],'cancelled: the button works again');
+ action('agent-v4.7.0').props.onClick();ui.render();answer();await ui.settle();
+ ui.openDialog().props.onVerified({managementToken:'fresh'});ui.render();answer();await ui.settle();
+ check([ui.posts().at(-1),state('agent-v4.7.0')],[{action:'reimport',tag:'agent-v4.7.0',managementToken:'fresh'},['waiting',de('releaseSource.reimportRequested')]],'the same request with the proof');
+ source={...source,state:'running',devBuilds:true};[...ui.intervals.values()][0].fn();await ui.settle();
+ check(state('agent-v4.9.0-dev.abc1234'),[false,de('releaseSource.blocked.running')],'blocked while a check runs');
+ source=view({devBuilds:true,imports:[imported('agent-v4.7.0')],failures:[failure('plugin-dns-v1.0.5','releaseMissing',{kind:'plugin'})],deleted:[removed('plugin-dns-v1.0.5')]});
+ [...ui.intervals.values()][0].fn();await ui.settle();
+ check([ui.imports().props.rows.map(row=>row.tag),ui.failures().props.rows.map(row=>row.tag),state('plugin-dns-v1.0.5')],[['agent-v4.7.0'],['plugin-dns-v1.0.5'],[false,undefined]],'after the check: imported, or failed with the button again');
+}
+// ---- The focus stays in its section ----
+{
+ const ui=harness();await ui.settle();
+ const {focusHome,focusHomeSelector}=ui.load('ui/kit/use-kept-focus.ts');
+ const section=(isConnected,home)=>({isConnected,querySelector:selector=>{check(selector,focusHomeSelector,'the home selector');return home;}});
+ check([focusHome(null),focusHome({element:{isConnected:true},sections:[section(true,'heading')]})],[null,null],'nothing to do while the control is there');
+ check(focusHome({element:{isConnected:false},sections:[section(true,'heading')]}),'heading','a removed row or button: the heading or summary of its section');
+ check(focusHome({element:{isConnected:false},sections:[section(false,'gone'),section(true,null),section(true,'card')]}),'card','a section that went away too: the next one around it');
+ const full=harness({get:async()=>({releases,source:view({failures:[failure('agent-v1.0.0','rateLimited')],deleted:[removed('agent-v2.0.0')]})})});await full.settle();
+ const sections=full.nodes().filter(node=>node.props?.['data-focus-section']!==undefined);
+ check(sections.length,5,'the card, its three lists and the table of agent releases are sections');
+ for(const node of sections)ok(full.nodes(node).some(child=>child.type==='Disclosure'||child.type==='h3'&&child.props.tabIndex===-1||child.type==='Card'&&child.props.focusTarget),'every section has a stable home');
+ check(typeof full.find(node=>node.type==='ConfirmDialog'&&node.props.tone==='danger').props.closeFocusTo,'function','the question gives the focus to that home when its row is gone');
+}
+
 // ---- Source guards ----
 {
  const files=['ui/settings/agent-releases-page.tsx','ui/settings/release-source.tsx','ui/settings/extension-releases.tsx'],sources=files.map(file=>fs.readFileSync(file,'utf8'));
@@ -274,4 +427,4 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  ok(!/--sd-text-kpi|sdx-release-source-when|\.sd-release-/.test(css),'no KPI-size text and no classic release rules');
  ok(!/\.sdx-pill \{[^}]*height|\.sdx-tag \{[^}]*height/.test(css),'no page-local pill or tag size: the focal pill is StatusPill size="lg", the Latest tag the kit tag');
 }
-console.log(`PASS release management view (${checks} checks): one SettingsPage with loading and error, Check now as the page primary with its blocked reason, polling and the console refresh; the release source card with the state first, the failure notice, Facts and the imports with their reasons, without a token form; the releases DataTable, its row menu and both confirmations with step-up; the details Drawer; the empty catalog; the source guards.`);
+console.log(`PASS release management view (${checks} checks): one SettingsPage with loading and error, Check now as the page primary with its blocked reason, polling and the console refresh; the release source card with the state first, the failure notice, Facts and the imports with their reasons, without a token form; the releases DataTable, its row menu and both confirmations with step-up; the details Drawer; the empty catalog; the three lists with paging and the releases that are not usable; the shared delete flow; Import again; the focus; the source guards.`);

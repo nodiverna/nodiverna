@@ -12,6 +12,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sql } from '../../runtime/database.mjs';
 import { migrateDatabase } from '../../scripts/selfhost.mjs';
+import { serverDeskRoot } from '../support/paths.mjs';
 import { testDatabase } from '../support/postgres.mjs';
 
 const shipped = fileURLToPath(new URL('../../drizzle/', import.meta.url));
@@ -111,6 +112,6 @@ test('on an empty database the migration adds the table and both constraints', (
 
 test('the code no longer reads or writes the state deleted', async () => {
   for (const file of ['lib/server/agent/releases.ts', 'lib/server/agent/release-source.ts', 'lib/server/agent/release-deletion.ts', 'lib/server/agent/release-rollout.ts', 'lib/server/agent/agent-channel.ts', 'runtime/release-import.mjs']) {
-    assert.doesNotMatch(await readFile(new URL(`../../${file}`, import.meta.url), 'utf8'), /state\s*(?:=|<>)+\s*'deleted'/, file);
+    assert.doesNotMatch(await readFile(path.join(serverDeskRoot, file), 'utf8'), /state\s*(?:=|<>)+\s*'deleted'/, file);
   }
 });

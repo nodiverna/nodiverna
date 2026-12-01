@@ -56,6 +56,9 @@ try{
   await insertRow(d,'servers',{id,name,token_hash:'fixture-'+id,created_at:time,last_seen:Date.now(),management:1,snapshot:JSON.stringify(snapshot)});
   return id;
  }
+ // The claim of an agent update requires its stored release.
+ const releaseId=uuid();
+ await insertRow(d,'agent_releases',{id:releaseId,version:'4.22.0',manifest:'{}',signature:'x',sha256:'a'.repeat(64),size:1,created_at:time});
  let order=0;
  // A pending job; created_at keeps the queue order of the calls.
  async function queue(serverId,action,parameters={}){
@@ -122,7 +125,7 @@ try{
  // ---- d. A sole job is not overtaken, and nothing runs next to it ------------------------------------------
  {
   const srv=await device('SRV-D'),refresh=await running(srv,'refresh','parallel','inventory');
-  const update=await queue(srv,'agent-update',{releaseId:uuid()}),files=await queue(srv,'list-files',{path:'C:\\Temp'});
+  const update=await queue(srv,'agent-update',{releaseId}),files=await queue(srv,'list-files',{path:'C:\\Temp'});
   check(await poll(srv,{runningJobs:[refresh]}),[],'d: nothing is claimed while the agent update waits for the refresh');
   check(await states([update,files]),['pending','pending'],'d: the read does not overtake the agent update');
   check(await poll(srv,{results:[done(refresh)]}),[update],'d: after the refresh result the agent update alone is claimed');
@@ -208,7 +211,7 @@ try{
   // lease (409), so E is held with nothing running. Parallel claims pass next to a terminal lease.
   const srv=await device('SRV-K'),terminal=uuid();
   await d.exec(sql`INSERT INTO device_leases(server_id,owner_kind,owner_id,expires_at) VALUES(${srv},'terminal',${terminal},${Date.now()+600_000})`);
-  const change=await queue(srv,'start-service',{name:'Spooler'}),update=await queue(srv,'agent-update',{releaseId:uuid()}),files=await queue(srv,'list-files',{path:'C:\\Temp'});
+  const change=await queue(srv,'start-service',{name:'Spooler'}),update=await queue(srv,'agent-update',{releaseId}),files=await queue(srv,'list-files',{path:'C:\\Temp'});
   check(await poll(srv,{runningJobs:[]}),[],'k: nothing is claimed while E is held and the agent update waits behind it');
   check(await states([change,update,files]),['pending','pending','pending'],'k: E, the agent update and the later read all stay pending');
   check(await d.one(sql`SELECT owner_kind,owner_id FROM device_leases WHERE server_id=${srv}`),{owner_kind:'terminal',owner_id:terminal},'k: the terminal lease is untouched');
@@ -224,7 +227,7 @@ try{
  {
   const srv=await device('SRV-L'),terminal=uuid();
   await d.exec(sql`INSERT INTO device_leases(server_id,owner_kind,owner_id,expires_at) VALUES(${srv},'terminal',${terminal},${Date.now()+600_000})`);
-  const change=await queue(srv,'start-service',{name:'Spooler'}),files=await queue(srv,'list-files',{path:'C:\\Temp'}),update=await queue(srv,'agent-update',{releaseId:uuid()});
+  const change=await queue(srv,'start-service',{name:'Spooler'}),files=await queue(srv,'list-files',{path:'C:\\Temp'}),update=await queue(srv,'agent-update',{releaseId});
   check(await poll(srv,{runningJobs:[]}),[files],'l: the read before the agent update is claimed next to the held E');
   check(await states([change,update]),['pending','pending'],'l: E and the agent update stay pending');
  }

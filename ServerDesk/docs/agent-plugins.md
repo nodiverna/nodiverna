@@ -66,7 +66,7 @@ The agent release workflow, the agent ZIP and the agent updater do not change. T
 
 The portal imports plugin releases with the agent releases. A check reads the GitHub releases with a tag `plugin-<name>-vX.Y.Z`. It takes the three highest versions of each plugin name. For the schedule and the rate limit of GitHub, refer to [Agent releases from GitHub](self-hosting.md#agent-releases-from-github).
 
-The portal verifies the signature, the manifest, the size and the SHA-256 of the EXE before it stores the release. It keeps the EXE as chunks in the object storage, like an agent release. The page **Settings → Agent releases** shows the import in the table **Imports** with the tag **Extension**. The audit gets the entry **Extension release imported from GitHub**.
+The portal verifies the signature, the manifest, the size and the SHA-256 of the EXE before it stores the release. It keeps the EXE as chunks in the object storage, like an agent release. The page **Settings → Agent releases** shows the release in **Imported releases** with the tag **Extension**. A failure shows in **Failed imports**. The audit gets the entry **Extension release imported from GitHub**.
 
 A release without its four files fails with the reason "The extension release is missing files. It needs the EXE, the record, the manifest and the signature." The other reasons are the same as for an agent release. A path that an agent release or another plugin release already uses with other bytes is a `pathConflict`.
 
@@ -77,6 +77,18 @@ An import never installs or updates a plugin on a device.
 The portal imports a dev build (tag `plugin-<name>-vX.Y.Z-dev.<sha7>`) only while an Owner turned on **Import dev builds**, refer to [Agent releases from GitHub](self-hosting.md#agent-releases-from-github). Then it takes the three newest dev builds of each plugin name. **Settings → Extensions** shows a dev build with the tag **Dev build**.
 
 An install or a repair never uses a dev build. A rollout of a dev build needs the setting. It uses the same rules as a release: the device must have a lower version or another dev build of the same version.
+
+### Delete or replace a release
+
+An Owner with an MFA session can delete a plugin release. Select **Delete…** in the menu of its row on **Settings → Extensions**, or in **Imported releases** on **Settings → Agent releases**. Confirm the deletion. The audit gets the entry **Extension release deleted**. Devices that already have the version keep it. The first check after the files are more than 24 hours old removes them from the object storage.
+
+You cannot delete the newest active release of a plugin that is not a dev build. Installations and repairs use it. You also cannot delete a release while a job that installs it waits, is scheduled or runs. This includes each job of a rollout.
+
+All checks skip a deleted release. To import it again, use **Import again** in **Deleted releases** on **Settings → Agent releases**, or import a folder. **Import again** writes the audit entry **Release import requested**.
+
+After a change of the publisher key, the portal cannot verify the old plugin releases. **Settings → Extensions** does not show them. **Imported releases** shows them with the state **Not usable**. Delete the old release there. Then use **Import again** for the release with the new signature, or import a folder with it. The new release can have the same version and path.
+
+This replaces only the release in the portal. It does not replace the plugin on a device. The portal refuses the installation or rollout of a version that a device already has. For more data, refer to [Agent releases from GitHub](self-hosting.md#agent-releases-from-github).
 
 ## Rights
 
@@ -116,7 +128,7 @@ The buttons are blocked with a reason in this order: sample devices, the missing
 
 The table **Extension releases** on the page **Settings → Extensions** (`#settings/extensions`) shows each imported plugin release. It shows the version, the minimum agent, the number of devices and the import time. Each card of the scope tab **Inventory → Extensions** has the same **Roll out** for the devices of the scope.
 
-1. Select **Roll out** in the row of the new version.
+1. Open the menu in the row of the new version, and select **Roll out…**.
 2. Select the pilot devices. Only devices with an older version of the plugin show.
 3. Select **Roll out to {count} devices**. You can select up to 20 devices.
 4. Read the devices in the confirmation, then select **Roll out**. The rollout needs this confirmation and an MFA session.
