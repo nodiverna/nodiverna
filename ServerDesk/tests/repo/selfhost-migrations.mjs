@@ -18,7 +18,8 @@
 // and their cascades; and the Dashboard layouts (0045): the column
 // account_preferences.dashboard_layout and the one-row table dashboard_settings; and the
 // Dashboard widgets (0046): stored layouts of the first Dashboard rewritten to the widget form; and the
-// measurement of the console background (0047): the four measure columns of branding_assets and their CHECKs.
+// measurement of the console background (0047): the four measure columns of branding_assets and their CHECKs; and the
+// portal releases (0050): the empty tables portal_releases and portal_update_state (one row), and no requested check.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1470,6 +1471,34 @@ test('backdrop measure: the four columns, their CHECKs, and unchanged earlier ro
     await assert.rejects(measure('light', ['#102030', '#a0b0c0', '#0f1f2f', '#909fa0']), refused('branding_assets_measure_console'), 'a measurement on a logo row');
     await measure('console', [null, null, null, null]);
     assert.deepEqual(await database.one(sql`SELECT measure_light_low FROM branding_assets WHERE slot='console'`), { measure_light_low: null }, 'all four cleared');
+  } finally {
+    await database.close();
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
+test('the portal releases migration adds two empty tables without a URL column, allows one state row and requests no check', async () => {
+  const migration = '0050_portal_releases.sql', temporary = await mkdtemp(path.join(os.tmpdir(), 'serverdesk-portal-releases-'));
+  const database = await testDatabase({ template: false });
+  try {
+    const earlier = (await migrationNames()).filter(name => name < migration);
+    for (const name of earlier) await copyFile(path.join(directory, name), path.join(temporary, name));
+    await migrateDatabase(database, { directory: temporary });
+    await database.exec(sql`UPDATE agent_release_source SET last_started_at=5,last_finished_at=6,last_status='ok' WHERE id=1`);
+    const source = () => database.one(sql`SELECT * FROM agent_release_source`), before = await source();
+    await copyFile(path.join(directory, migration), path.join(temporary, migration));
+    assert.deepEqual(await migrateDatabase(database, { directory: temporary }), { applied: 1, total: earlier.length + 1 });
+    assert.deepEqual(await source(), before, 'the release source stays, and no check is requested');
+    const columns = async table => (await database.query(sql`SELECT column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name=${table} ORDER BY ordinal_position`)).map(row => [row.column_name, row.data_type, row.is_nullable]);
+    assert.deepEqual(await columns('portal_releases'), [['version', 'text', 'NO'], ['published_at', 'bigint', 'YES'], ['notes', 'text', 'NO'], ['notes_truncated', 'boolean', 'NO']]);
+    assert.deepEqual(await columns('portal_update_state'), [['id', 'smallint', 'NO'], ['checked_at', 'bigint', 'NO']]);
+    assert.deepEqual([await database.query(sql`SELECT * FROM portal_releases`), await database.query(sql`SELECT * FROM portal_update_state`)], [[], []]);
+    const release = () => database.exec(sql`INSERT INTO portal_releases(version,notes,notes_truncated) VALUES('0.1.0','',false)`);
+    await release();
+    await assert.rejects(release(), error => error.code === '23505' && error.constraint_name === 'portal_releases_pkey', 'each version once');
+    const state = id => database.exec(sql`INSERT INTO portal_update_state(id,checked_at) VALUES(${id},1)`);
+    await state(1);
+    await assert.rejects(state(2), error => error.code === '23514' && error.constraint_name === 'portal_update_state_single_row', 'one state row');
   } finally {
     await database.close();
     await rm(temporary, { recursive: true, force: true });
