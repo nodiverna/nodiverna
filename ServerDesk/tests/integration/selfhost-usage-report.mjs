@@ -11,7 +11,8 @@ import {createDatabase,sql,SqlFragment} from '../../runtime/database.mjs';
 import { createTestDatabase, testDatabase } from '../support/postgres.mjs';
 import { enableMultipleCustomers } from '../support/customer-separation.mjs';
 import { migrateDatabase } from '../../scripts/selfhost.mjs';
-import { licenseServer, portalVersion, sendUsageReport, usageDataEnabled, usagePayload } from '../../runtime/usage-report.mjs';
+import { portalVersion } from '../../runtime/portal-version.mjs';
+import { licenseServer, sendUsageReport, usageDataEnabled, usagePayload } from '../../runtime/usage-report.mjs';
 import { serverDeskRoot } from '../support/paths.mjs';
 
 // The usage data row, the payload, the client of the usage data server and the
@@ -21,7 +22,10 @@ import { serverDeskRoot } from '../support/paths.mjs';
 // (usageDataEnabled): the maintenance command reports "disabled" and sends nothing.
 // The send path checks pass enabled:true, the way the function works once turned on.
 const projectRoot = serverDeskRoot;
-const packageVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+// The version comes from SERVERDESK_VERSION, not from package.json.
+const testVersion = '12.34.56';
+assert.notEqual(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version, testVersion);
+process.env.SERVERDESK_VERSION = testVersion;
 const hour = 3_600_000;
 const now = Date.UTC(2026, 9, 18, 12);
 
@@ -80,7 +84,7 @@ test('the payload has exactly four keys and nothing personal', async () => fixtu
   }
   const payload = await usagePayload(database);
   assert.deepEqual(Object.keys(payload), ['schema', 'instanceId', 'version', 'deviceCount']);
-  assert.deepEqual(payload, { schema: 2, instanceId: (await row(database)).instance_id, version: packageVersion, deviceCount: 2 });
+  assert.deepEqual(payload, { schema: 2, instanceId: (await row(database)).instance_id, version: testVersion, deviceCount: 2 });
   assert.equal(payload.version, portalVersion(), 'the route and the maintenance command use the same version');
   const json = JSON.stringify(await usagePayload(database));
   for (const secret of ['Kunde Geheim', 'max', 'geheim', 'HOST', '10.9.8.7', site, 'local:']) assert.equal(json.toLowerCase().includes(secret.toLowerCase()), false, secret);
@@ -91,11 +95,19 @@ test('the payload has exactly four keys and nothing personal', async () => fixtu
   assert.equal(server.calls[0].init.body, json);
 }));
 
-test('portalVersion accepts semantic versions and reports unknown otherwise', () => {
-  assert.equal(portalVersion(), packageVersion);
-  for (const value of ['1.2.3', '0.1.0', '1.2.3-beta.1', '1.2.3+build.5', '10.20.30-rc-1']) assert.equal(portalVersion(value), value);
-  for (const value of [null, '', '1.2', 'v1.2.3', '1.2.3 ', '1.2.3-', 'latest', 1]) assert.equal(portalVersion(value), 'unknown', String(value));
-});
+test('the payload and the User-Agent send the version of SERVERDESK_VERSION in each of its forms, never the raw text', async () => fixture(async ({ database }) => {
+  await setConsent(database, 1);
+  try {
+    for (const [value, version] of [['0.2.0', '0.2.0'], ['edge-abc1234', 'edge-abc1234'], ['dev-abc1234', 'dev-abc1234'], ['', 'dev'], ['portal.geheim.example', 'unknown']]) {
+      process.env.SERVERDESK_VERSION = value;
+      await database.exec(sql`UPDATE usage_data SET last_attempt_at=NULL WHERE id=1`);
+      const server = recorder();
+      assert.deepEqual(await sendUsageReport(database, { enabled: true, env: configured, fetch: server.fetch, now }), { status: 'sent' });
+      const { init } = server.calls[0], body = JSON.parse(init.body);
+      assert.deepEqual([init.headers['User-Agent'], Object.keys(body), body.schema, body.version], [`ServerDesk/${version}`, ['schema', 'instanceId', 'version', 'deviceCount'], 2, version], value);
+    }
+  } finally { process.env.SERVERDESK_VERSION = testVersion; }
+}));
 
 test('LICENSE_SERVER_URL rules', () => {
   assert.deepEqual(licenseServer(undefined), { state: 'none' });
@@ -151,7 +163,7 @@ test('with consent the report is sent once and is due again after 20 hours', asy
     const [{ url, init }] = server.calls;
     assert.equal(url, endpoint);
     assert.equal(init.method, 'POST');
-    assert.deepEqual(init.headers, { 'Content-Type': 'application/json', 'User-Agent': `ServerDesk/${packageVersion}` });
+    assert.deepEqual(init.headers, { 'Content-Type': 'application/json', 'User-Agent': `ServerDesk/${testVersion}` });
     assert.equal(init.redirect, 'error');
     assert.equal(init.credentials, 'omit');
     assert.ok(init.signal instanceof AbortSignal, 'the request has a timeout signal');
@@ -280,8 +292,8 @@ test('maintenance sends no report while usage data is off; the client reaches a 
       assert.equal(requests[0].method, 'POST');
       assert.equal(requests[0].url, '/lizenz/v1/usage');
       assert.equal(requests[0].headers['content-type'], 'application/json');
-      assert.equal(requests[0].headers['user-agent'], `ServerDesk/${packageVersion}`);
-      assert.deepEqual(JSON.parse(requests[0].body), { schema: 2, instanceId, version: packageVersion, deviceCount: 0 });
+      assert.equal(requests[0].headers['user-agent'], `ServerDesk/${testVersion}`);
+      assert.deepEqual(JSON.parse(requests[0].body), { schema: 2, instanceId, version: testVersion, deviceCount: 0 });
       // Within 20 hours nothing more; a 500 answer is a failure code without the answer text.
       assert.deepEqual(await sendUsageReport(database, { enabled: true, env: { LICENSE_SERVER_URL: serverUrl }, fetch: globalThis.fetch, now: now + hour }), { status: 'not-due' });
       answer = 500;

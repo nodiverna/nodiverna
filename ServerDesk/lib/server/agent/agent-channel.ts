@@ -19,6 +19,7 @@ import {PENDING_JOB_LIFETIME_MS} from '../../job-expiry';
 import {AGENT_ARG_NAME_PATTERN,AGENT_CODE_PATTERN,AGENT_MAX_ARGS,AGENT_MAX_ARG_LENGTH} from '../../agent-messages';
 import {commitAll,db,jsonPath,jsonText,sql,type Sql} from '../db';
 import {takeChannelSlot} from './agent-admission';
+import {updateJobPortalTooOld} from './releases';
 import {canSql,can} from '../identity/policy/can';
 import {completeAgentUninstall,uninstallFailureAudit} from '../devices/device-lifecycle';
 import {AGENT_UNINSTALL_KIND,AGENT_UNINSTALL_STARTED,UNINSTALL_UNSUPPORTED_RESULT} from '../../offboarding';
@@ -253,6 +254,8 @@ export async function agentChannel(request:Request){try{
   for(const job of candidates.results){
    if(parallelAgent&&(running.length>=MAX_RUNNING_JOBS||soleRunning()))break;
    const parameters=JSON.parse(job.parameters),required=jobRequirements(job.action,parameters),updating=job.action==='agent-update',uninstalling=job.action===AGENT_UNINSTALL_KIND;
+   // Before the queue rules, so an update that needs a newer portal (for example after a portal downgrade) never holds the jobs behind it.
+   if(updating&&updateJobPortalTooOld(parameters)){await db().exec(sql`UPDATE jobs SET state='cancelled',parameters='{}',result='serverMessage.release.portalTooOld' WHERE id=${job.id} AND state='pending'`);continue;}
    const {mode,group}=jobConcurrency(job.action,parameters);
    // Agent update and uninstall need the device for themselves: no terminal, RDP session, transfer or other lease.
    const maintenance=updating||uninstalling;

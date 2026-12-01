@@ -3809,6 +3809,7 @@ const de: Messages = {
   'releases.platform': 'Windows x64',
   'releases.col.version': 'Version',
   'releases.col.status': 'Status',
+  'releases.col.minPortal': 'Mindestversion Portal',
   'releases.col.size': 'Größe',
   'releases.col.platform': 'Plattform',
   'releases.signature': 'Signatur',
@@ -3833,6 +3834,13 @@ const de: Messages = {
   'releases.registered': 'Registriert',
   'releases.signed': 'Signiert',
   'releases.available': 'Für Updates verfügbar',
+  'releases.portalTooOld': 'Portal zu alt',
+  'releases.portalTooOldHint': 'Auf diesem Portal läuft Version {current}. Aktualisiere es auf {version} oder neuer, um dieses Release zu verwenden.',
+  'releases.portalNotCompared': 'Auf diesem Portal läuft keine veröffentlichte Version ({current}). Nodiverna kann die Mindestversion deshalb nicht prüfen.',
+  'releases.portalTooOldNotice': {
+    one: '{count} Agent-Release braucht eine neuere Portal-Version. Aktualisiere dieses Portal von {current} auf {version} oder neuer, um es zu verwenden.',
+    other: '{count} Agent-Releases brauchen eine neuere Portal-Version. Aktualisiere dieses Portal von {current} auf {version} oder neuer, um alle zu verwenden.',
+  },
   'releases.emptyTitle': 'Noch keine Agent-Releases',
   'releases.emptyOwner': 'Wähle oben „Jetzt prüfen“, um das neueste Release von GitHub zu importieren. Ohne Internetzugang importierst du einen Release-Ordner mit selfhost.mjs import-release.',
   'agentUpdates.agentVersion': 'Agent {version}',
@@ -3882,6 +3890,7 @@ const de: Messages = {
   'releaseSource.emptyBody': 'Wähle „Jetzt prüfen“, um auf GitHub nach Releases zu suchen, oder bei einem gelöschten Release „Erneut importieren“.',
   'help.releases.tip1': 'Neue Agent-Releases kommen von GitHub. Sie erscheinen im Katalog nach der täglichen Bereinigung oder nachdem du oben auf der Seite „Jetzt prüfen“ gewählt hast.',
   'help.releases.tip2': 'Ein importiertes Release erreicht Geräte erst, wenn du in „Alle Geräte“ mit „Agent-Updates“ ein Update startest. Zum Deaktivieren oder Löschen eines Agent-Releases öffnest du das Menü der Zeile. Spätere Prüfungen überspringen gelöschte Releases, bis du „Erneut importieren“ wählst.',
+  'help.releases.minPortal': '„Mindestversion Portal“ ist die älteste Portal-Version, die mit einem Agent-Release funktioniert. Wenn dein Portal älter ist, aktualisiere es, bevor du das Release verwendest.',
   'help.doc.releases': 'Agent-Releases von GitHub',
 
   // Fleet agent updates (ui/devices/fleet/fleet-agent-updates.tsx)

@@ -716,6 +716,7 @@ export const apiErrorCodes={
  'apiError.release.noneAvailable':'NOT_FOUND',
  'apiError.release.notFound':'NOT_FOUND',
  'apiError.release.pilotDevicesRequired':'INVALID_REQUEST',
+ 'apiError.release.portalTooOld':'CONFLICT',
  'apiError.release.releaseAndConfirmRequired':'INVALID_REQUEST',
  'apiError.release.rolloutChanged':'CONFLICT',
  'apiError.release.sameVersion':'CONFLICT',

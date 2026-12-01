@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { agentProjectFile, readAgentProject } from './agent-project.mjs';
 import { devReleaseChangelog, validateReleaseChangelog } from './release-changelog.mjs';
 import { baseVersion, isDevVersion, isReleaseVersion, releaseVersionSource } from '../runtime/release-version.mjs';
 import { agentReleasePartSize } from '../runtime/agent-release-verify.mjs';
+import { firstPortalVersion, minPortalVersionOf } from '../runtime/portal-version.mjs';
 
 // Signs the build of scripts/build-agent-v3.mjs with the publisher key of
 // SERVERDESK_RELEASE_KEY_FILE and writes the signed record to
@@ -14,6 +16,10 @@ import { agentReleasePartSize } from '../runtime/agent-release-verify.mjs';
 // signature is valid on every installation. Nothing is written to lib/ or public/.
 // A dev build (X.Y.Z-dev.<sha7>) takes the changelog of its base X.Y.Z when that
 // file exists and is valid, else one generated line (devReleaseChangelog).
+// The minimum portal version of a new build comes from <AgentMinPortalVersion> in
+// the project file of this checkout, never from the build artifact. The manifest
+// has minPortalVersion only when it is above 0.1.0: portal 0.1.0 refuses an
+// unknown key for good, and it must still import every agent that it can use.
 const root=fileURLToPath(new URL('..',import.meta.url));
 const keyFile=process.env.SERVERDESK_RELEASE_KEY_FILE;
 if(!keyFile){
@@ -50,12 +56,20 @@ if(artifact.exe.parts?.length){
 }
 const target=path.join(root,'.build/agent-v3-release.json');
 let previous;try{previous=JSON.parse(fs.readFileSync(target,'utf8'));}catch{/* the first signing of this build */}
-// Re-signing the same artifact keeps its release identity, timestamp and notes,
-// so the signed manifest stays the same bytes. Every new artifact needs
+// Re-signing the same artifact keeps its release identity, timestamp, notes and
+// minimum portal version (also when it has none), so the signed manifest stays
+// the same bytes. Every new artifact needs
 // reviewed, version-specific publisher notes.
 const sameArtifact=previous?.version===artifact.version&&previous.sha256===artifact.sha256;
-let changelog;
-if(sameArtifact){try{changelog=JSON.parse(previous.manifest).changelog;}catch{changelog=undefined;}}
+let signed;
+if(sameArtifact){try{signed=JSON.parse(previous.manifest);}catch{/* signed again like a new build */}}
+let minPortal=signed?.minPortalVersion;
+if(!signed){
+ const project=readAgentProject(fs.readFileSync(path.join(root,agentProjectFile),'utf8'));
+ if(baseVersion(artifact.version)!==project.version)throw new Error(`The build has the version ${artifact.version}, but <Version> in ${agentProjectFile} is ${project.version}. Build the agent from this checkout.`);
+ if(project.minPortalVersion!==firstPortalVersion)minPortal=project.minPortalVersion;
+}
+let changelog=signed?.changelog;
 if(!changelog&&isDevVersion(artifact.version)){
  const notesFile=path.join(root,'agent/v3/changelogs',baseVersion(artifact.version)+'.json');
  let text=null;try{text=fs.readFileSync(notesFile,'utf8');}catch(error){if(error?.code!=='ENOENT')throw error;}
@@ -67,7 +81,7 @@ if(!changelog){
  changelog=validateReleaseChangelog(notes,artifact.version);
 }
 const createdAt=sameArtifact&&Number.isSafeInteger(previous.createdAt)?previous.createdAt:Date.now();
-const manifest=JSON.stringify({version:artifact.version,protocolVersion:3,minProtocolVersion:3,os:['Windows Server 2022','Windows Server 2025','Windows 11 Pro','Windows 11 Enterprise'],arch:artifact.arch,path:artifact.path,sha256:artifact.sha256,size:artifact.size,layout:'single-exe',exe:{path:artifact.exe.path,sha256:artifact.exe.sha256,size:artifact.exe.size,...(artifact.exe.parts?.length?{parts:artifact.exe.parts.map(part=>({path:part.path,sha256:part.sha256,size:part.size}))}:{})},...(artifact.parts?.length?{parts:artifact.parts.map(part=>({path:part.path,sha256:part.sha256,size:part.size}))}:{}),changelog,createdAt:new Date(createdAt).toISOString()});
+const manifest=JSON.stringify({version:artifact.version,protocolVersion:3,minProtocolVersion:3,...(minPortal===undefined?{}:{minPortalVersion:minPortal}),os:['Windows Server 2022','Windows Server 2025','Windows 11 Pro','Windows 11 Enterprise'],arch:artifact.arch,path:artifact.path,sha256:artifact.sha256,size:artifact.size,layout:'single-exe',exe:{path:artifact.exe.path,sha256:artifact.exe.sha256,size:artifact.exe.size,...(artifact.exe.parts?.length?{parts:artifact.exe.parts.map(part=>({path:part.path,sha256:part.sha256,size:part.size}))}:{})},...(artifact.parts?.length?{parts:artifact.parts.map(part=>({path:part.path,sha256:part.sha256,size:part.size}))}:{}),changelog,createdAt:new Date(createdAt).toISOString()});
 // The portal and the agents accept at most 8192 characters.
 if(manifest.length>8192)throw new Error('Signed manifest including release notes exceeds 8192 characters. Shorten the release notes.');
 const id=sameArtifact&&/^[0-9a-f-]{36}$/i.test(previous.id)?previous.id:crypto.randomUUID();
@@ -77,4 +91,4 @@ const signature=crypto.sign('sha256',Buffer.from(manifest),{key,dsaEncoding:'der
 if(!crypto.verify('sha256',Buffer.from(manifest),pinned,Buffer.from(signature,'base64')))throw new Error('Release signing key does not match the locally pinned publisher key.');
 const release={id,version:artifact.version,manifest,signature,sha256:artifact.sha256,size:artifact.size,createdAt};
 fs.writeFileSync(target,JSON.stringify(release,null,2)+'\n');
-console.log(JSON.stringify({version:artifact.version,size:artifact.size,sha256:artifact.sha256,parts:artifact.parts?.length??0,record:'.build/agent-v3-release.json'}));
+console.log(JSON.stringify({version:artifact.version,size:artifact.size,sha256:artifact.sha256,parts:artifact.parts?.length??0,minPortalVersion:minPortalVersionOf({minPortalVersion:minPortal}),record:'.build/agent-v3-release.json'}));

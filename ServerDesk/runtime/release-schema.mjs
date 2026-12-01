@@ -13,7 +13,9 @@ const releasePart = z.object({ ...releaseFile, sha256: z.string().regex(/^[a-f0-
 export const changelogSchema = z.object({ features: z.array(z.string().trim().min(1).max(200)).max(10), fixes: z.array(z.string().trim().min(1).max(200)).max(10) }).strict().refine(notes => notes.features.length + notes.fixes.length > 0);
 export const manifestSchema = z.object({
   // X.Y.Z or a dev build X.Y.Z-dev.<sha7> (runtime/release-version.mjs).
-  version: z.string().regex(releaseVersionPattern), protocolVersion: z.literal(3), minProtocolVersion: z.number().int().min(3).max(3), os: z.array(z.string()).min(1).max(4), arch: z.literal('x64'),
+  version: z.string().regex(releaseVersionPattern), protocolVersion: z.literal(3), minProtocolVersion: z.number().int().min(3).max(3),
+  // The lowest portal version that works with the agent, only when it is above 0.1.0 (runtime/portal-version.mjs).
+  minPortalVersion: z.string().regex(baseVersionPattern).optional(), os: z.array(z.string()).min(1).max(4), arch: z.literal('x64'),
   ...releaseFile, sha256: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().positive().max(104857600), parts: z.array(releasePart).min(1).max(6).optional(), layout: z.literal('single-exe').optional(),
   exe: z.object({ ...releaseFile, sha256: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().positive().max(250000000), parts: z.array(releasePart).min(1).max(12).optional() }).strict().optional(),
   changelog: changelogSchema.optional(), createdAt: z.string().datetime(),

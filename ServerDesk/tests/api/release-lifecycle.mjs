@@ -4,7 +4,9 @@
 // needs Import dev builds and follows the rank rules, and the devBuilds action is Owner only with MFA and audit.
 // Deleting an agent release (lib/server/agent/release-deletion.ts): the rows that go, the one audit row, the rules
 // (latest, open jobs), the Owner right and MFA session in the transaction, the rollback, races with a deploy on two
-// real connections and the claim guard. Import again (reimport) with every refusal, and the Owner's lists: every
+// real connections and the claim guard. The minimum portal version (minPortalVersion, SERVERDESK_VERSION): one
+// stored catalog on several portal versions, the latest rule everywhere, the deploy and the claim of a planned
+// update. Import again (reimport) with every refusal, and the Owner's lists: every
 // stored release (verified or not, whatever its import row says), the newest 30 failures and every deletion record.
 import {serverText} from '../support/server-text.mjs';
 import {HttpError as realHttpError} from '../support/http-error.mjs';
@@ -27,6 +29,9 @@ import {serverDeskRoot} from '../support/paths.mjs';
 const root=serverDeskRoot;
 const require=createRequire(import.meta.url),publisher=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),otherKey=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),jobSigner=generateKeyPairSync('ec',{namedCurve:'prime256v1'}).privateKey.export({type:'pkcs8',format:'pem'}),origin='https://release.test';
 const HttpError=realHttpError;
+// A dev portal compares no versions. onPortal runs a case on another portal version.
+delete process.env.SERVERDESK_VERSION;
+async function onPortal(version,run){process.env.SERVERDESK_VERSION=version;try{return await run();}finally{delete process.env.SERVERDESK_VERSION;}}
 const publisherJson={publicKey:publisher.publicKey.export({format:'pem',type:'spki'})};
 const changed=async()=>new HttpError('apiError.release.rolloutChanged');
 const compiled=new Map();
@@ -58,9 +63,9 @@ function loadSync(absolute,modules,loaded){
  * A release as the import stores it: a signed path-form manifest over real
  * bytes. The EXE file row has two chunks, so a download reads them in order.
  */
-function release(version,createdAt=Date.now(),changelog,key=publisher.privateKey){
+function release(version,createdAt=Date.now(),changelog,key=publisher.privateKey,minPortalVersion){
  const zip=Buffer.from(`zip of ${version} `.repeat(7)),exe=Buffer.from(`exe of ${version} `.repeat(11)),half=Math.floor(exe.length/2),exeChunks=[exe.subarray(0,half),exe.subarray(half)];
- const manifest=JSON.stringify({version,protocolVersion:3,minProtocolVersion:3,os:['Windows 11 Pro'],arch:'x64',path:`/downloads/agent-${version}.zip`,sha256:sha256(zip),size:zip.length,layout:'single-exe',exe:{path:`/downloads/agent-${version}.exe`,sha256:sha256(exe),size:exe.length},...(changelog?{changelog}:{}),createdAt:new Date(createdAt).toISOString()});
+ const manifest=JSON.stringify({version,protocolVersion:3,minProtocolVersion:3,...(minPortalVersion?{minPortalVersion}:{}),os:['Windows 11 Pro'],arch:'x64',path:`/downloads/agent-${version}.zip`,sha256:sha256(zip),size:zip.length,layout:'single-exe',exe:{path:`/downloads/agent-${version}.exe`,sha256:sha256(exe),size:exe.length},...(changelog?{changelog}:{}),createdAt:new Date(createdAt).toISOString()});
  return {id:randomUUID(),version,manifest,signature:sign('sha256',Buffer.from(manifest),key).toString('base64'),sha256:sha256(zip),size:zip.length,createdAt,bytes:{zip,exe,exeChunks}};
 }
 async function fixture(run){
@@ -287,7 +292,7 @@ test('release source: check is Owner only and writes an audit row, set-token and
  const history=JSON.parse(readFileSync(path.join(root,'lib','agent-changelog-history.json'),'utf8'));
  assert.ok(Array.isArray(answer.body.history)&&answer.body.history.length>0);assert.deepEqual(answer.body.history,history);
  assert.deepEqual(answer.body.history.map(entry=>entry.version),[...answer.body.history.map(entry=>entry.version)].sort((x,y)=>{const [p,q]=[x.split('.').map(Number),y.split('.').map(Number)];return q[0]-p[0]||q[1]-p[1]||q[2]-p[2];}),'newest first');
- assert.deepEqual(Object.keys(answer.body).sort(),['campaigns','devBuilds','history','releases','source']);
+ assert.deepEqual(Object.keys(answer.body).sort(),['campaigns','devBuilds','history','portal','releases','source']);
  assert.deepEqual(answer.body.source,{repository:'nodiverna/nodiverna',state:'idle',lastStartedAt:null,lastFinishedAt:null,lastError:null,devBuilds:false,
   imports:[[context.old,null],[context.latest,'latest']].map(([item,deleteBlocked])=>({tag:'agent-v'+item.version,kind:'agent',version:item.version,releaseId:item.id,source:null,importedAt:item.createdAt,verified:true,deleteBlocked})),failures:[],deleted:[]},'the view has no token fields');
  answer=await json(await api.POST(request({action:'check'})));
@@ -608,6 +613,140 @@ test('agent dispatch never claims or sends an update whose release row is gone',
  context.tick(5000);
  const never=await context.queue(),next=await (await api.POST(request({serverId:context.serverId}))).json();
  assert.deepEqual([next.jobs,(await context.database.one(sql`SELECT state FROM jobs WHERE id=${never}`)).state],[[],'pending'],'a job without its release is not claimed');
+}));
+
+// ---- The minimum portal version -----------------------------------------------------------
+const needs=(version,minPortalVersion)=>release(version,Date.now(),undefined,publisher.privateKey,minPortalVersion);
+/** The bootstrap answer after the 30 s cache. */
+const bootstrapped=async(context,bootstrap)=>{context.tick(30000);return read(await bootstrap.GET(new Request(origin+'/Agent-v3-release.json')));};
+
+test('one stored catalog on several portal versions: the fields, the latest release, the bootstrap and the EXE download follow the version that runs now',async()=>fixture(async context=>{
+ const next=needs('4.10.0','0.2.0'),far=needs('4.11.0','0.10.0');await context.save(next);await context.save(far);
+ const api=await releaseApi(context),{bootstrap,download}=await routes(context),stored=await everything(context.database);
+ const view=async()=>(await api.GET()).json();
+ // [portal, the latest version, what is too old]; 4.9.0 and 4.8.0 have no field and need 0.1.0.
+ const cases=[['0.1.0','4.9.0',['4.11.0','4.10.0']],['0.2.0','4.10.0',['4.11.0']],['0.9.0','4.10.0',['4.11.0']],['0.10.0','4.11.0',[]],['1.0.0','4.11.0',[]],
+  ['dev','4.11.0',[]],['dev-abc1234','4.11.0',[]],['edge-abc1234','4.11.0',[]],['not a version','4.11.0',[]],['0.1.0','4.9.0',['4.11.0','4.10.0']]];
+ for(const [portal,latest,tooOld] of cases)await onPortal(portal,async()=>{
+  const data=await view();
+  assert.deepEqual(data.releases.map(item=>[item.version,item.minPortalVersion]),[['4.11.0','0.10.0'],['4.10.0','0.2.0'],['4.9.0','0.1.0'],['4.8.0','0.1.0']],portal+': every release stays listed with its minimum');
+  assert.deepEqual(data.releases.filter(item=>item.portalTooOld!==false).map(item=>[item.version,item.portalTooOld]),tooOld.map(version=>[version,true]),portal+': portalTooOld is always a boolean');
+  assert.deepEqual(data.releases.filter(item=>item.latest).map(item=>item.version),[latest],portal+': the one latest release');
+  assert.deepEqual(data.releases.filter(item=>item.deleteBlocked==='latest').map(item=>item.version),[latest],portal+': the delete rule');
+  assert.deepEqual(data.source.imports.map(item=>item.verified),[true,true,true,true],portal+': verified as before');
+  assert.equal((await bootstrapped(context,bootstrap)).body.manifest,data.releases.find(item=>item.latest).manifest,portal+': the bootstrap and the installers');
+  assert.equal((await download.GET()).headers.get('x-agent-version'),latest,portal+': the EXE download');
+ });
+ assert.equal(await everything(context.database),stored,'nothing is stored: the same catalog on every version');
+ // Owners also get the version and the kind of the portal; other release viewers do not.
+ for(const [value,version,kind] of [['0.1.0','0.1.0','release'],['edge-abc1234','edge-abc1234','edge'],['','dev','dev'],['other text','unknown','unknown']])
+  assert.deepEqual((await onPortal(value,view)).portal,{version,kind},value);
+ context.setOwner(false);
+ const other=await onPortal('0.1.0',view);
+ assert.deepEqual(Object.keys(other).sort(),['campaigns','devBuilds','history','releases'],'no portal and no source');
+ assert.deepEqual(other.releases.map(item=>[item.version,item.minPortalVersion,item.portalTooOld]),[['4.11.0','0.10.0',true],['4.10.0','0.2.0',true],['4.9.0','0.1.0',false],['4.8.0','0.1.0',false]]);
+}));
+
+test('a higher release that needs a newer portal can be deactivated and deleted; the latest usable one stays; without a usable release the answers are those for no release',async()=>fixture(async context=>{
+ const {database}=context,next=needs('4.10.0','0.2.0'),far=needs('4.11.0','0.3.0');await context.save(next);await context.save(far);
+ const {post,remove}=await guardedApi(context),{bootstrap,download}=await routes(context),disable=id=>post({action:'disable',releaseId:id,confirm:true});
+ const stays=async item=>{for(const answer of [await disable(item.id),await remove(item.id)])assert.deepEqual([answer.status,answer.body.messageKey],[409,'apiError.release.latestStays'],item.version);};
+ await onPortal('0.2.0',()=>stays(next));
+ await onPortal('0.1.0',async()=>{
+  await stays(context.latest);
+  assert.equal((await disable(far.id)).status,200);
+  assert.deepEqual((await context.app.releases()).map(item=>[item.version,item.active,item.portalTooOld,item.latest]),[['4.11.0',false,true,false],['4.10.0',true,true,false],['4.9.0',true,false,true],['4.8.0',true,false,false]]);
+  assert.equal((await remove(far.id)).status,200);
+  // Only 4.10.0 is left, and this portal cannot use it.
+  await context.drop(context.latest.id);await context.drop(context.old.id);
+  assert.equal(await context.app.latestRelease(),null);
+  for(const answer of [await bootstrapped(context,bootstrap),await read(await download.GET())])assert.deepEqual([answer.status,answer.body.messageKey],[404,'apiError.release.noneAvailable']);
+ });
+ // After the portal update the same stored release is the latest, without an import.
+ await onPortal('0.2.0',async()=>assert.equal((await bootstrapped(context,bootstrap)).body.manifest,next.manifest));
+ await onPortal('0.1.0',async()=>assert.equal((await remove(next.id)).status,200,'also the last release'));
+ assert.deepEqual((await deletionRows(database)).map(row=>row.tag),['agent-v4.10.0','agent-v4.11.0']);
+}));
+
+test('a deploy of a release that needs a newer portal answers 409 portalTooOld with the minimum before any device check and changes nothing',async()=>fixture(async context=>{
+ const next=needs('4.10.0','0.2.0'),dev=needs('4.12.0-dev.abc1234','0.4.0');await context.save(next);await context.save(dev);
+ await context.database.exec(sql`UPDATE agent_release_source SET dev_builds=true WHERE id=1`);
+ const api=await releaseApi(context),deploy=async(releaseId,serverIds=[context.serverId])=>{const response=await api.POST(request({action:'deploy',releaseId,serverIds,confirm:true}));return {status:response.status,body:await response.json()};};
+ const before=await everything(context.database);
+ await onPortal('0.1.9',async()=>{
+  // A device that the deploy would refuse: the portal check comes first.
+  context.devices=new Map([[context.serverId,{...context.device,snapshot:JSON.stringify({...context.snapshot,agentVersion:'4.13.0',agentCapabilities:['agent-update']})}]]);
+  for(const [item,minimum] of [[next,'0.2.0'],[dev,'0.4.0']]){
+   const answer=await deploy(item.id);
+   assert.deepEqual([answer.status,answer.body.messageKey,answer.body.params,answer.body.error],[409,'apiError.release.portalTooOld',{version:minimum},serverText('apiError.release.portalTooOld',{version:minimum})]);
+  }
+  assert.equal((await deploy(context.latest.id)).body.messageKey,'apiError.release.noDowngrade','a usable release reaches the device checks');
+  assert.equal((await deploy(randomUUID())).body.messageKey,'apiError.release.notFound','an unknown release');
+ });
+ assert.equal(await everything(context.database),before,'no job, customer entry or audit row');
+ assert.equal(serverText('apiError.release.portalTooOld',{version:'0.2.0'}),'This agent release needs portal version 0.2.0 or later. Update the portal, then try again.');
+ context.devices=undefined;
+ for(const portal of ['0.2.0','dev','edge-abc1234','not a version'])await onPortal(portal,async()=>{
+  assert.equal((await deploy(next.id)).status,200,portal);await context.database.exec(sql`DELETE FROM jobs`);
+ });
+ await onPortal('0.1.0',async()=>assert.equal((await deploy(context.latest.id)).status,200,'a release without the field'));
+}));
+
+test('the claim cancels a planned update that needs a newer portal and goes on with the next jobs; running jobs, jobs without the field and other portals do not change',async()=>fixture(async context=>{
+ const {database}=context,next=needs('4.10.0','0.2.0');await context.save(next);
+ const api=await channel(context);
+ context.snapshot.agentCapabilities.push('refresh');
+ let order=0;
+ const add=async(action,parameters,{state='pending',concurrency=null,notBefore=0}={})=>{
+  const id=randomUUID(),claimed=state==='running'?Date.now()+600000:null;
+  await database.exec(sql`INSERT INTO jobs(id,server_id,action,target,parameters,state,created_at,not_before,actor,actor_email,actor_principal,concurrency,claimed_at,last_progress) VALUES(${id},${context.serverId},${action},'x',${JSON.stringify(parameters)},${state},${Date.now()+order++},${notBefore},'owner','owner@example.test','private:owner@example.test',${concurrency},${claimed},${claimed})`);
+  return id;
+ };
+ const update=(item,options)=>add('agent-update',{releaseId:item.id,manifest:item.manifest,signature:item.signature},options);
+ const row=id=>database.one(sql`SELECT state,parameters,result FROM jobs WHERE id=${id}`);
+ // Each poll is past the poll limit of the channel.
+ const poll=async(portal,extra={})=>{context.tick(5000);return onPortal(portal,async()=>{const response=await api.POST(request({serverId:context.serverId,...extra}));assert.equal(response.status,200);return response.json();});};
+ const sent=answer=>answer.jobs.map(job=>job.id);
+ const cancelled={state:'cancelled',parameters:'{}',result:'serverMessage.release.portalTooOld'};
+ const clear=()=>database.exec(sql`DELETE FROM jobs`);
+
+ // An older agent gets one job per poll: the cancelled update is not sent, the next job is.
+ let tooOld=await update(next),following=await add('refresh',{});
+ let answer=await poll('0.1.0');
+ assert.deepEqual([await row(tooOld),sent(answer),answer.signedJobs.length],[cancelled,[following],1]);
+ assert.ok(!JSON.stringify(answer).includes(next.signature),'the envelope is never sent');
+ assert.equal(serverText('serverMessage.release.portalTooOld'),'The update was cancelled because this agent release needs a newer portal version.');
+ await clear();
+
+ // With parallel jobs, an update that waits for a running job holds the jobs behind it. One that needs a newer portal does not.
+ context.snapshot.agentCapabilities.push('parallel-jobs');
+ const running=await add('refresh',{marker:1},{state:'running',concurrency:'parallel'}),before=await row(running);
+ const waiting=await update(context.old);following=await add('list-processes',{});
+ context.snapshot.agentCapabilities.push('list-processes');
+ assert.deepEqual([sent(await poll('0.1.0',{runningJobs:[running]})),(await row(waiting)).state],[[],'pending'],'a usable update waits and holds the next job');
+ await database.exec(sql`DELETE FROM jobs WHERE id=${waiting}`);
+ await database.exec(sql`DELETE FROM jobs WHERE id=${following}`);
+ tooOld=await update(next);following=await add('list-processes',{});
+ assert.deepEqual([sent(await poll('0.1.0',{runningJobs:[running]})),await row(tooOld),await row(running)],[[following],cancelled,before],'cancelled next to a running job, and the next job is claimed');
+ await clear();
+
+ // A running update is not touched, whatever its release needs.
+ const runningUpdate=await update(next,{state:'running',concurrency:'sole'}),kept=await row(runningUpdate);
+ assert.deepEqual([sent(await poll('0.1.0',{runningJobs:[runningUpdate]})),await row(runningUpdate)],[[],kept]);
+ await clear();
+
+ // Not due yet: the portal can still be updated before the planned time.
+ const planned=await update(next,{notBefore:Date.now()+3600000});
+ assert.deepEqual([sent(await poll('0.1.0')),(await row(planned)).state],[[],'pending']);
+ await clear();
+
+ // No field, a portal that is new enough, and a portal whose version has no order: claimed and sent.
+ for(const [portal,item] of [['0.1.0',context.old],['0.2.0',next],['1.0.0',next],['dev',next],['edge-abc1234',next],['not a version',next]]){
+  const id=await update(item);
+  answer=await poll(portal);
+  assert.deepEqual([answer.jobs.map(job=>[job.id,job.parameters.manifest]),(await row(id)).state],[[[id,item.manifest]],'running'],`${portal}: ${item.version}`);
+  await clear();
+ }
 }));
 
 // ---- Import again and the Owner's lists ----------------------------------------------------

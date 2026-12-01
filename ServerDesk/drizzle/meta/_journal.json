@@ -344,6 +344,13 @@
       "when": 1796123324758,
       "tag": "0048_release_deletions",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796136014938,
+      "tag": "0049_agent_min_portal",
+      "breakpoints": true
     }
   ]
 }

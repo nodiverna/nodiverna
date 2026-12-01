@@ -5,6 +5,7 @@ import {can,requireCan,viewerCanSql} from '@/lib/server/identity/policy/can';
 import {mfaSessionFence,requireLiveSessions,requireMfa} from '@/lib/server/identity/mfa';
 import {modern,maintenanceBusy} from '@/lib/server/agent/agent-protocol';
 import {releases,releaseEnvelopes,disableRelease} from '@/lib/server/agent/releases';
+import {portalBuild} from '@/runtime/portal-version.mjs';
 import {deleteBlocks,deleteRelease,disableChangedError} from '@/lib/server/agent/release-deletion';
 import {updateCampaigns,hasOpenRdpSession,hasActiveAgentUpdate,scheduleAgentUpdates} from '@/lib/server/agent/release-rollout';
 import {sweepRdp} from '@/lib/server/devices/rdp';
@@ -31,15 +32,18 @@ import {devBuildsEnabled,releaseSourceView,requestReleaseCheck,requestReleaseImp
 // audit row.
 // Dev builds (X.Y.Z-dev.<sha7>): every release viewer gets devBuilds; a deploy of
 // a dev build answers devBuildsOff while the switch is off, before any write.
+// minPortalVersion and portalTooOld are on every release. A deploy of a release
+// that needs a newer portal answers portalTooOld (releaseEnvelopes), before any
+// device check and any write.
 // Release management is open to the Owner and to a viewer with the right update on at least one device.
 async function requireReleaseViewer(viewer?:Awaited<ReturnType<typeof requireViewer>>){const v=viewer??await requireViewer(),ids=await allowedDeviceIds(v,'update');if(!ids.length&&!await can(v,'instance.owner'))throw new HttpError('apiError.release.maintenanceRightMissing');return {v,ids};}
 // history: the bundled changelogs of every agent version (lib/server/agent/agent-changelog-history.ts), for the changes between the installed and the offered agent.
 // devBuilds: whether device updates offer dev builds (Import dev builds).
-// Only Owners get deleteBlocked (why a release cannot be deleted) and source.
+// Only Owners get deleteBlocked (why a release cannot be deleted), source and portal (the version and kind of this portal).
 export async function GET(){try{
  const {v,ids}=await requireReleaseViewer(),owner=await can(v,'instance.owner'),catalog=await releases();
  const blocked=owner?await deleteBlocks(catalog):null;
- return Response.json({releases:blocked?catalog.map(release=>({...release,deleteBlocked:blocked('agent',release.id)})):catalog,campaigns:await updateCampaigns(ids),history:agentChangelogHistory,devBuilds:await devBuildsEnabled(),...(blocked?{source:await releaseSourceView(blocked)}:{})},{headers:{'Cache-Control':'no-store'}});
+ return Response.json({releases:blocked?catalog.map(release=>({...release,deleteBlocked:blocked('agent',release.id)})):catalog,campaigns:await updateCampaigns(ids),history:agentChangelogHistory,devBuilds:await devBuildsEnabled(),...(blocked?{source:await releaseSourceView(blocked),portal:portalBuild()}:{})},{headers:{'Cache-Control':'no-store'}});
 }catch(e){return failure(e);}}
 const sourceActions=new Set(['check','devBuilds','reimport']);
 export async function POST(request:Request){try{sameOrigin(request);const viewer=await requireViewer(),p=await body(request);

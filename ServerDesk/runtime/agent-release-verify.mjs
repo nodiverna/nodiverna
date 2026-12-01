@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { releaseManifestForm } from './release-manifest.mjs';
-import { isReleaseVersion } from './release-version.mjs';
+import { isBaseVersion, isReleaseVersion } from './release-version.mjs';
 
 // The one check of a signed agent release record from the CI
 // (scripts/sign-agent-release.mjs, .github/workflows/agent-release.yml). The
@@ -110,6 +110,8 @@ export function verifyAgentRelease({ record, files, publicKeyPem, version }) {
       && crypto.verify('sha256', Buffer.from(record.manifest), crypto.createPublicKey(publicKeyPem), signature);
   } catch { valid = false; }
   if (!valid) throw new AgentReleaseError(`The agent release signature does not match ${publicKeyFile}.`, 'signatureInvalid');
+  // Optional: a manifest without the field needs portal 0.1.0 (runtime/portal-version.mjs).
+  if (manifest.minPortalVersion !== undefined && !isBaseVersion(manifest.minPortalVersion)) throw invalid('The minPortalVersion of the agent release manifest must be X.Y.Z.');
   // Only the path form is valid on every installation; the portal imports it as signed.
   let form;
   try { form = releaseManifestForm(manifest); } catch { throw invalid('The agent release manifest mixes file paths and URLs.'); }

@@ -9,7 +9,8 @@
 // assets changed and when it is deleted during the check), an import request
 // imports it outside the newest three and ends with every permanent failure
 // and releaseMissing, a temporary failure keeps it, and a folder import is
-// always deliberate. The change of the publisher key: a stored release of the
+// always deliberate. A portal that is too old for a release (minPortalVersion)
+// imports it like any other one. The change of the publisher key: a stored release of the
 // old key stays in the Owner's list whatever its import row says, and after its
 // delete the release of the new key with the same version is imported.
 import assert from 'node:assert/strict';
@@ -35,7 +36,9 @@ import { testDatabase } from '../support/postgres.mjs';
 import { serverDeskRoot } from '../support/paths.mjs';
 
 const projectRoot = serverDeskRoot;
-const portalVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+// The User-Agent has the version of SERVERDESK_VERSION, not of package.json.
+const portalVersion = '12.34.56';
+process.env.SERVERDESK_VERSION = portalVersion;
 const publisher = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }), foreign = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const publicKeyPem = publisher.publicKey.export({ type: 'spki', format: 'pem' });
 const secret = 'session-secret-for-release-import-tests-0001';
@@ -396,6 +399,58 @@ test('a check that lost its lease writes no present or failed import row and is 
   for (const kind of kinds) await writeFile(path.join(folder, known.names[kind]), known.files[kind]);
   assert.deepEqual(await importRelease(database, { directory: folder, storage, publicKeyPem }), { version: '4.12.4', releaseId: known.record.id, status: 'present' });
   assert.deepEqual([(await importRow(known.tag)).source, (await importRow(known.tag)).status], ['folder', 'present']);
+}));
+
+test('a portal that is too old imports a release like any other: the same counts, requests, rows and audit, and no new reason', async () => {
+  const run = async (portal, minimums) => {
+    process.env.SERVERDESK_VERSION = portal;
+    const result = {};
+    await fixture(async ({ database, storage, directory, check, count }) => {
+      const build = (version, minimum) => buildRelease(version, { edit: manifest => minimum === undefined ? manifest : { ...manifest, minPortalVersion: minimum } });
+      const releases = ['4.23.0', '4.22.0', '4.21.0', '4.20.0'].map((version, index) => build(version, minimums[index]));
+      const gh = serve(...releases);
+      result.first = await check(gh);
+      result.requests = gh.calls.length;
+      result.second = await check(gh);
+      result.again = gh.calls.length;
+      const folder = path.join(directory, 'folder'), fromFolder = build('4.24.0', minimums[4]);
+      await mkdir(folder);
+      for (const kind of kinds) await writeFile(path.join(folder, fromFolder.names[kind]), fromFolder.files[kind]);
+      const imported = await importRelease(database, { directory: folder, storage, publicKeyPem });
+      result.folder = [imported.version, imported.status];
+      result.imports = await database.query(sql`SELECT tag,source,version,status,reason,kind FROM agent_release_imports ORDER BY tag`);
+      result.audit = await database.query(sql`SELECT actor,action,target FROM audit ORDER BY id`);
+      result.counts = [await count('agent_releases'), await count('agent_release_files'), await count('release_deletions')];
+      const catalog = await libraries(storage).releases.releases();
+      result.catalog = catalog.map(release => [release.version, release.minPortalVersion, release.portalTooOld, release.latest]);
+    });
+    return result;
+  };
+  try {
+    const { catalog: plain, ...expected } = await run('0.1.0', []);
+    assert.deepEqual([expected.first, expected.folder], [{ status: 'ok', imported: 3, present: 0, failed: 0, removedChunks: 0 }, ['4.24.0', 'imported']]);
+    assert.deepEqual(expected.imports.map(row => row.version), ['4.21.0', '4.22.0', '4.23.0', '4.24.0'], 'the three highest and the folder');
+    assert.deepEqual(plain, [['4.24.0', '0.1.0', false, true], ['4.23.0', '0.1.0', false, false], ['4.22.0', '0.1.0', false, false], ['4.21.0', '0.1.0', false, false]]);
+    for (const [portal, usable] of [['0.1.0', false], ['0.9.0', false], ['0.10.0', true], ['dev', true]]) {
+      const { catalog, ...result } = await run(portal, ['0.10.0', '0.10.0', '0.10.0', undefined, '0.10.0']);
+      assert.deepEqual(result, expected, portal);
+      assert.deepEqual(catalog, ['4.24.0', '4.23.0', '4.22.0', '4.21.0'].map((version, index) => [version, '0.10.0', !usable, usable && index === 0]), 'a check still takes only the three highest');
+    }
+  } finally { process.env.SERVERDESK_VERSION = portalVersion; }
+});
+
+test('every wrong minPortalVersion fails as manifestInvalid before the big downloads, from GitHub and from a folder', () => fixture(async ({ database, storage, directory, check, importRow, count }) => {
+  for (const [index, minPortalVersion] of ['0.2.0-dev.abc1234', '00.2.0', '0.2', '', 2, null].entries()) {
+    const release = buildRelease(`4.23.${index}`, { edit: manifest => ({ ...manifest, minPortalVersion }) }), gh = serve(release), label = JSON.stringify(minPortalVersion);
+    assert.equal((await check(gh)).failed, 1, label);
+    assert.equal((await importRow(release.tag)).reason, 'manifestInvalid', label);
+    assert.ok(!gh.calls.some(call => call.url === objectUrl(release.ids.zip) || call.url === objectUrl(release.ids.exe)), label);
+    const folder = path.join(directory, `folder-${index}`);
+    await mkdir(folder);
+    for (const kind of kinds) await writeFile(path.join(folder, release.names[kind]), release.files[kind]);
+    await assert.rejects(importRelease(database, { directory: folder, storage, publicKeyPem }), { message: `Agent ${release.version} was not imported: The signed manifest is not valid for this portal.` }, label);
+  }
+  assert.equal(await count('agent_releases'), 0);
 }));
 
 test('a changed byte or a part that is not its slice gives hashMismatch and no rows', () => fixture(async ({ check, importRow, count }) => {

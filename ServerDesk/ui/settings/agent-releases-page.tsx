@@ -11,12 +11,14 @@
 // section when a row or button goes away (useKeptFocus). Sample devices change nothing here: the page shows and changes
 // the real catalog. The switch "Import dev builds" of the release source card goes through its own useStepUp:
 // it moves at once and rolls back when the request fails or the MFA dialog is cancelled. A dev build (X.Y.Z-dev.<sha7>)
-// shows the neutral "Dev build" tag and never the accent "Latest".
+// shows the neutral "Dev build" tag and never the accent "Latest". The server says which releases need a newer portal
+// (portalTooOld) and which version this portal runs; the status, the details and one warning above the table show it.
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {useClockNow} from '@/ui/base/clock-store';
 import {toast} from 'sonner';
-import {Ban,Info,Package,PackageOpen,RefreshCw,ShieldCheck} from 'lucide-react';
+import {AlertTriangle,Ban,Info,Package,PackageOpen,RefreshCw,ShieldCheck} from 'lucide-react';
 import type {Viewer} from '@/lib/types';
+import {comparePortalVersions,type portalBuild} from '@/runtime/portal-version.mjs';
 import type {DeleteBlocked} from '@/lib/server/agent/release-deletion';
 import type {ReleaseDeletedRow,ReleaseSourceView} from '@/lib/server/agent/release-source';
 import {sortTableRows} from '@/ui/base/table-sort';
@@ -28,14 +30,16 @@ import {frameHeader,useFrameRefresh,type PageFrame} from '@/ui/shell/page-frame'
 import {ReleaseDeleteDialog} from '@/ui/settings/release-delete-dialog';
 import {DevBuildTag,ReleaseSource,releaseLabel,releaseSourceWorking} from '@/ui/settings/release-source';
 import {deleteMenuEntry,useReleaseDelete} from '@/ui/settings/use-release-delete';
-import {Btn,Card,CopyValue,Drawer,Facts,Menu,SettingsPage,StatusPill,exactTime,relativeTime,type MenuEntry} from '@/ui/kit/kit';
+import {Btn,Card,CopyValue,Drawer,Facts,Menu,Notice,RichText,SettingsPage,StatusPill,exactTime,relativeTime,type MenuEntry} from '@/ui/kit/kit';
 import {ConfirmDialog} from '@/ui/kit/confirm-dialog';
 import {DataTable,type DataColumn,type TableSort} from '@/ui/kit/data-table';
 import {useKeptFocus} from '@/ui/kit/use-kept-focus';
 import {useLocale,useT,type Translate} from '@/ui/base/locale';
 import '@/ui/settings/release-management.css';
 
-export type Release={id:string;version:string;sha256:string;size:number;createdAt:number;active:boolean;latest:boolean;dev?:boolean;deleteBlocked?:DeleteBlocked;changelog:{features:string[];fixes:string[]}|null};
+export type Release={id:string;version:string;sha256:string;size:number;createdAt:number;active:boolean;latest:boolean;dev?:boolean;minPortalVersion:string;portalTooOld:boolean;deleteBlocked?:DeleteBlocked;changelog:{features:string[];fixes:string[]}|null};
+/** The version and the kind of this portal; only Owners get it. */
+export type Portal=ReturnType<typeof portalBuild>;
 type DisablePayload={action:'disable';releaseId:string;confirm:true};
 type DevBuildsPayload={action:'devBuilds';enabled:boolean};
 type ReimportPayload={action:'reimport';tag:string};
@@ -43,10 +47,25 @@ type ReleaseColumn='version'|'registered';
 // While a check of the release source is queued or running the page asks every 5 s, else every minute.
 export const releasePollMs={busy:5000,idle:60000} as const;
 
-/** The status of a release: available for updates, or disabled. */
-export function ReleaseStatus({release}:{release:Pick<Release,'active'>}){
+/** The status of a release: deactivated, else the portal is too old for it, else available for updates. */
+export function ReleaseStatus({release}:{release:Pick<Release,'active'|'portalTooOld'>}){
  const t=useT();
- return release.active?<StatusPill kind="success">{t('releases.available')}</StatusPill>:<StatusPill kind="neutral">{t('releases.disabled')}</StatusPill>;
+ if(!release.active)return <StatusPill kind="neutral">{t('releases.disabled')}</StatusPill>;
+ return release.portalTooOld?<StatusPill kind="warning">{t('releases.portalTooOld')}</StatusPill>:<StatusPill kind="success">{t('releases.available')}</StatusPill>;
+}
+/** A portal version; it never breaks over two lines. */
+function PortalVersion({value}:{value:string}){return <span className="mono sdx-release-portal">{value}</span>;}
+/** The active releases that need a newer portal, and their highest minimum; null without one. Dev builds count only while Import dev builds is on. */
+export function portalTooOldSummary(releases:readonly Pick<Release,'active'|'dev'|'minPortalVersion'|'portalTooOld'>[],devBuilds:boolean):{count:number;version:string}|null{
+ const minimums=releases.filter(release=>release.active&&release.portalTooOld&&(devBuilds||!release.dev)).map(release=>release.minPortalVersion);
+ return minimums.length?{count:minimums.length,version:minimums.reduce((highest,value)=>comparePortalVersions(value,highest)===1?value:highest)}:null;
+}
+/** The hint of the minimum portal version: what to do when the portal is too old, or why nothing is compared. */
+export function minPortalHint(release:Pick<Release,'minPortalVersion'|'portalTooOld'>,portal:Portal|null,t:Translate){
+ if(!portal)return undefined;
+ const current=<PortalVersion value={portal.version}/>;
+ if(release.portalTooOld)return <RichText text={t('releases.portalTooOldHint')} parts={{current,version:<PortalVersion value={release.minPortalVersion}/>}}/>;
+ return portal.kind==='release'?undefined:<RichText text={t('releases.portalNotCompared')} parts={{current}}/>;
 }
 /** Why Deactivate of a release cannot run: the latest release stays, and one request at a time. */
 export function disableBlockedReason(release:Pick<Release,'latest'>,busy:boolean,t:Translate):string|undefined{
@@ -69,13 +88,14 @@ export function ReleaseTag({release}:{release:Pick<Release,'latest'|'dev'>}){
  return release.dev?<DevBuildTag/>:null;
 }
 
-/** The agent release table: Version with the Latest or Dev build tag, Status, Size, Registered and the row menu. The rows come in the server order (newest first) until a column sorts. */
+/** The agent release table: Version with the Latest or Dev build tag, Status, Minimum portal, Size, Registered and the row menu. The rows come in the server order (newest first) until a column sorts. */
 export function ReleasesTable({releases,now,busy,onOpen,onDisable,onDelete}:{releases:readonly Release[];now:number;busy:boolean;onOpen:(release:Release)=>void;onDisable:(release:Release)=>void;onDelete:(release:Release)=>void}){
  const t=useT(),[locale]=useLocale(),[sort,setSort]=useState<TableSort<ReleaseColumn>|null>(null);
  const rows=sortTableRows(releases,sort,{version:release=>release.version,registered:release=>release.createdAt});
  const columns:DataColumn<Release>[]=[
   {id:'version',label:t('releases.col.version'),primary:true,sort:{first:'desc'},cell:release=><span className="sdx-release-version"><span className="mono">{release.version}</span><ReleaseTag release={release}/></span>},
   {id:'status',label:t('releases.col.status'),cell:release=><ReleaseStatus release={release}/>},
+  {id:'minPortal',label:t('releases.col.minPortal'),cell:release=><PortalVersion value={release.minPortalVersion}/>},
   {id:'size',label:t('releases.col.size'),mono:true,align:'end',cell:release=>formatBytes(locale,release.size)},
   {id:'registered',label:t('releases.registered'),sort:{first:'desc'},cell:release=><time className="sdx-muted-cell" dateTime={new Date(release.createdAt).toISOString()} title={exactTime(release.createdAt,locale)}>{relativeTime(release.createdAt,now,locale)}</time>},
   {id:'actions',label:t('fleet.col.actions'),hideLabel:true,className:'sdx-col-actions',align:'end',cell:release=><Menu label={t('releases.actionsFor',{version:release.version})}
@@ -87,12 +107,13 @@ export function ReleasesTable({releases,now,busy,onOpen,onDisable,onDelete}:{rel
 }
 
 /** The details of one release: its facts, the changelog and the SHA-256 with its copy button. */
-export function ReleaseDetails({release,now}:{release:Release;now:number}){
+export function ReleaseDetails({release,portal,now}:{release:Release;portal:Portal|null;now:number}){
  const t=useT(),[locale]=useLocale(),log=release.changelog;
  const section=(title:string,entries:string[],empty:string)=><section className="sdx-release-changelog"><h3>{title}</h3>{entries.length?<ul>{entries.map((entry,index)=><li key={index}>{entry}</li>)}</ul>:<p>{empty}</p>}</section>;
  return <div className="sdx-release-details">
   <Facts items={[
    {id:'status',label:t('releases.col.status'),value:<ReleaseStatus release={release}/>},
+   {id:'minPortal',label:t('releases.col.minPortal'),value:<PortalVersion value={release.minPortalVersion}/>,hint:minPortalHint(release,portal,t)},
    {id:'signature',label:t('releases.signature'),value:<span className="sdx-release-signed"><ShieldCheck size={14} aria-hidden/>{t('releases.signed')}</span>},
    {id:'size',label:t('releases.col.size'),value:formatBytes(locale,release.size),mono:true},
    {id:'platform',label:t('releases.col.platform'),value:t('releases.platform')},
@@ -106,14 +127,14 @@ export function ReleaseDetails({release,now}:{release:Release;now:number}){
 export default function AgentReleasesPage({viewer,now:pinnedNow,frame}:{viewer:Viewer;now?:number;frame?:PageFrame}){
  const now=useClockNow(pinnedNow);
  const t=useT(),[locale]=useLocale();
- const [data,setData]=useState<{releases:Release[];source:ReleaseSourceView|null;loadedAt:number}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
+ const [data,setData]=useState<{releases:Release[];source:ReleaseSourceView|null;portal:Portal|null;loadedAt:number}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
  const [detailId,setDetailId]=useState<string|null>(null),[disabling,setDisabling]=useState<Release|null>(null),[checking,setChecking]=useState(false),[importing,setImporting]=useState<string|null>(null);
  const alive=useRef(true),generation=useRef(0),controller=useRef<AbortController|null>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;controller.current?.abort();};},[]);
  const load=useCallback(async()=>{
   controller.current?.abort();const request=new AbortController();controller.current=request;const revision=++generation.current;
   setLoading(true);
-  try{const value=await api<{releases:Release[];source?:ReleaseSourceView}>('/api/releases',undefined,request.signal);if(!request.signal.aborted&&alive.current&&revision===generation.current){setData({releases:value.releases,source:value.source??null,loadedAt:Date.now()});setError('');}}
+  try{const value=await api<{releases:Release[];source?:ReleaseSourceView;portal?:Portal}>('/api/releases',undefined,request.signal);if(!request.signal.aborted&&alive.current&&revision===generation.current){setData({releases:value.releases,source:value.source??null,portal:value.portal??null,loadedAt:Date.now()});setError('');}}
   catch(failure){if(!request.signal.aborted&&alive.current&&revision===generation.current)setError(message(failure,locale));}
   finally{if(alive.current&&revision===generation.current)setLoading(false);}
  },[locale]);
@@ -168,10 +189,13 @@ export default function AgentReleasesPage({viewer,now:pinnedNow,frame}:{viewer:V
   toast.success(t(enabled?'releaseSource.devBuilds.onToast':'releaseSource.devBuilds.offToast'));
   return true;
  };
- const releases=data?.releases??[],detail=releases.find(release=>release.id===detailId),source=data?.source??null;
+ const releases=data?.releases??[],detail=releases.find(release=>release.id===detailId),source=data?.source??null,portal=data?.portal??null;
+ const tooOld=portal&&portalTooOldSummary(releases,source?.devBuilds===true);
  const primary=<Btn variant="primary" icon={RefreshCw} loading={checking} blocked={working?t('releaseSource.blocked.running'):undefined} onClick={()=>void checkNow()}>{t('releaseSource.checkNow')}</Btn>;
  const wide=data&&<div className="sdx-release-tables" data-focus-section="">
   <Card title={t('releases.title')} icon={Package} iconTone="accent" className="sdx-agent-releases" focusTarget flush>
+   {tooOld&&<div className="sdx-release-warning"><Notice tone="warning" icon={AlertTriangle}><RichText text={t('releases.portalTooOldNotice',{count:tooOld.count})}
+    parts={{current:<PortalVersion value={portal.version}/>,version:<PortalVersion value={tooOld.version}/>}}/></Notice></div>}
    <ReleasesTable releases={releases} now={data.loadedAt||now} busy={busy} onOpen={release=>setDetailId(release.id)} onDisable={setDisabling}
     onDelete={release=>removal.ask({kind:'agent',releaseId:release.id,label:release.version})}/>
   </Card>
@@ -183,7 +207,7 @@ export default function AgentReleasesPage({viewer,now:pinnedNow,frame}:{viewer:V
     busy={busy} importing={importing} onDelete={removal.ask} onReimport={row=>void importAgain(row)}/>}
   </SettingsPage>
   <Drawer open={!!detail} onClose={()=>setDetailId(null)} icon={Package} title={detail?t('agentUpdates.agentVersion',{version:detail.version}):''} description={detail?.latest?t('releases.latest'):detail?.dev?<DevBuildTag/>:undefined}>
-   {detail&&<ReleaseDetails release={detail} now={data?.loadedAt||now}/>}
+   {detail&&<ReleaseDetails release={detail} portal={portal} now={data?.loadedAt||now}/>}
   </Drawer>
   <ConfirmDialog open={!!disabling} onOpenChange={open=>{if(!open)setDisabling(null);}}
    title={t('releases.disable.title',{version:disabling?.version??''})} body={t('releases.disable.body')} confirmLabel={t('releases.disable.confirm')} onConfirm={()=>{if(disabling)void confirmDisable(disabling);}}/>

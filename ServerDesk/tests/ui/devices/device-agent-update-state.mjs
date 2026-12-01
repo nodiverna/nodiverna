@@ -31,6 +31,18 @@ assert.equal(latestDeviceReleases('4.11.0',[pathRelease('4.12.0')],olderAgent).u
 assert.equal(latestDeviceReleases('4.11.0',[pathRelease('4.12.0')]).update,null);
 assert.equal(latestDeviceReleases('4.11.0',[pathRelease('4.12.0'),release('4.11.5')],olderAgent).update,null,'a device without release-paths is not updatable from the portal');
 assert.equal(deliverableDeviceRelease(pathsAgent),true);assert.equal(deliverableDeviceRelease(olderAgent),false);assert.equal(deliverableDeviceRelease(undefined),false);checks+=7;
+// A release that needs a newer portal (portalTooOld of the server) is never usable: the highest usable release is
+// offered instead, or none. Without the field, or with false, nothing changes.
+{
+ const tooOld={minPortalVersion:'0.9.0',portalTooOld:true},newEnough={minPortalVersion:'0.1.0',portalTooOld:false};
+ check([usableDeviceRelease(release('4.12.0',tooOld)),usableDeviceRelease(release('4.12.0',newEnough)),usableDeviceRelease(release('4.12.0')),usableDeviceRelease(release('4.12.0',{minPortalVersion:'99.0.0'}))],[false,true,true,true],'only portalTooOld decides, never the version text');
+ const offered=(installed,list)=>{const {update,migration}=latestDeviceReleases(installed,list,pathsAgent,{devBuilds:true});return [update?.version??null,migration?.version??null];};
+ check(offered('4.9.0',[release('4.13.0',tooOld),release('4.12.0',newEnough),release('4.11.0')]),['4.12.0',null],'the highest usable release');
+ check(offered('4.12.0',[release('4.13.0',tooOld),release('4.12.0',newEnough)]),[null,null],'no update');
+ check(offered('4.9.0',[release('4.13.0',tooOld),release('4.13.1-dev.abc1234',tooOld)]),[null,null],'also for dev builds');
+ check(offered('3.0.0',[release('4.13.0',tooOld),release('4.12.0'),release('3.1.1',tooOld)]),[null,'4.12.0'],'the migration and the update of agent 3');
+ check(offered('3.0.0',[release('4.13.0',tooOld)]),[null,null],'no migration');
+}
 // The changes between the installed and the offered agent: catalog (any state) and bundled history.
 {
  const {agentChangesBetween,agentChangelogHistoryOf}=await import('../../../lib/agent-update-state.ts');

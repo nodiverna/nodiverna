@@ -28,8 +28,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Stops the run before the build on a wrong branch, a bad version, a missing
-  # changelog (main only) or an existing tag.
+  # Stops the run before the build on a wrong branch, a bad version, a bad
+  # minimum portal version, one above every released portal (main only), a
+  # missing changelog (main only) or an existing tag.
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -39,7 +40,8 @@ jobs:
       release: ${{ steps.plan.outputs.release }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
     steps:
-      # The full history with all tags: the plan reads the agent-vX.Y.Z tags.
+      # The full history with all tags: the plan reads the agent-vX.Y.Z tags and
+      # the portal tags vX.Y.Z.
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

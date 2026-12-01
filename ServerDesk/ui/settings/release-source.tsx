@@ -115,7 +115,7 @@ export function ReleaseSource({source,now,onDevBuilds,devBuildsBusy=false,busy=f
     </div>}
     <div className="sdx-release-source-list" data-focus-section="">
      <h3 className="sdx-release-source-heading" tabIndex={-1}>{t('releaseSource.imports')}</h3>
-     {unverified>0&&<div className="sdx-release-source-warning"><Notice tone="warning" icon={AlertTriangle}>{t('releaseSource.unverifiedNotice',{count:unverified})}</Notice></div>}
+     {unverified>0&&<div className="sdx-release-warning"><Notice tone="warning" icon={AlertTriangle}>{t('releaseSource.unverifiedNotice',{count:unverified})}</Notice></div>}
      <DataTable<ReleaseImportRow> columns={imports} rows={source.imports.slice(shownImports.from,shownImports.to)} rowKey={row=>`${row.kind}:${row.releaseId}`} label={t('releaseSource.importsCaption')} variant="flush" cards entranceId="release-source-imports"
       pagination={paging(shownImports,source.imports.length,setImportsPage)}
       empty={{icon:CloudDownload,title:t('releaseSource.emptyTitle'),children:t('releaseSource.emptyBody')}}/>

@@ -34,6 +34,16 @@ assert.equal(inspect({...device,permissions:[]},{...viewer,permissions:['*']}).e
 assert.equal(inspect(device,viewer,[update],[],[],null,true).eligible,false);
 assert.equal(inspect({...device,snapshot:{...device.snapshot,os:'Windows 10 Pro'}}).update,null);
 assert.equal(inspect({...device,revoked:1}).eligible,false);checks+=13;
+// A release that needs a newer portal (portalTooOld of the server): the fleet offers the highest usable release, or none.
+{
+ const newer=release('4.8.0',{minPortalVersion:'0.9.0',portalTooOld:true}),usable=release('4.7.5',{minPortalVersion:'0.1.0',portalTooOld:false});
+ assert.equal(compatibleDeviceRelease(device,newer),false);
+ assert.equal(inspect(device,viewer,[newer,usable,update]).update.id,usable.id);assert.equal(inspect(device,viewer,[newer,usable,update]).eligible,true);
+ assert.equal(inspect(device,viewer,[newer,update]).update.id,update.id,'a release without the fields works as before');
+ assert.equal(inspect(device,viewer,[newer]).update,null);assert.equal(inspect(device,viewer,[newer]).eligible,false);
+ const migrating={...device,snapshot:{...device.snapshot,agentVersion:'3.0.0'}};
+ assert.equal(inspect(migrating,viewer,[newer,update]).migration.id,update.id);assert.equal(inspect(migrating,viewer,[newer]).migration,null);checks+=8;
+}
 const job={id:'job-a',serverId:device.id,action:'agent-update',target:update.version,state:'pending',createdAt:now};
 assert.equal(inspect(device,viewer,[update],[job]).eligible,false);assert.equal(inspect(device,viewer,[update],[job]).state.phase,'queued');
 assert.equal(inspect(device,viewer,[update],[{...job,state:'succeeded'}]).state.phase,'waiting');

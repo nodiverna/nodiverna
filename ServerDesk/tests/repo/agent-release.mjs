@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { agentDevNotesLine, agentReleaseAssets, agentReleaseNotes, agentReleaseNotesLimit, agentReleasePartSize, buildDigests, earlierAgentChangelogs, planAgentRelease, stageAgentBuild, verifyAgentRelease } from '../../scripts/agent-release.mjs';
+import { agentProjectFile, readAgentProject } from '../../scripts/agent-project.mjs';
 import { releaseManifestForm } from '../../runtime/release-manifest.mjs';
+import { manifestSchema } from '../../runtime/release-schema.mjs';
 import { serverDeskRoot, repositoryRoot } from '../support/paths.mjs';
 import { filesOfUploadPath, uploadArtifactLayout, uploadSearchPath } from '../support/upload-artifact-layout.mjs';
 
@@ -18,6 +20,9 @@ import { filesOfUploadPath, uploadArtifactLayout, uploadSearchPath } from '../su
 // the dev version through stage, digests, assets and verify, the build
 // version, the generated changelog of the signing script, the first notes line
 // and the workflow conditions with --prerelease only on the dev path.
+// The minimum portal version: the one reader of <AgentMinPortalVersion> in the
+// plan, the build and the signing, the portal tags of a main release, the
+// manifest with and without minPortalVersion, and the line in the notes.
 // The build artifact: staging takes the layout that upload-artifact produces
 // (root ServerDesk/.build), checked against the upload, download and stage
 // steps of the workflow through tests/support/upload-artifact-layout.mjs.
@@ -30,7 +35,19 @@ const yaml = createRequire(require.resolve('eslint/package.json'))('js-yaml');
 const main = 'refs/heads/main';
 const dev = 'refs/heads/dev';
 const devSha = 'abc1234def567890abcdef1234567890abcdef12';
-const csproj = version => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <AssemblyName>ServerDesk.Agent</AssemblyName><Version>${version}</Version>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include="SIPSorcery" Version="10.0.17" />\n  </ItemGroup>\n</Project>\n`;
+const csproj = (version, minPortal = '<AgentMinPortalVersion>0.1.0</AgentMinPortalVersion>') => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <AssemblyName>ServerDesk.Agent</AssemblyName><Version>${version}</Version>\n    ${minPortal}\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include="SIPSorcery" Version="10.0.17" />\n  </ItemGroup>\n</Project>\n`;
+const minPortalLine = version => `<AgentMinPortalVersion>${version}</AgentMinPortalVersion>`;
+/** The wrong values of <AgentMinPortalVersion> and the message of each. */
+const wrongMinPortals = [
+  ['', '<AgentMinPortalVersion> is missing in agent/v3/ServerDesk.Agent.csproj. Set it to the lowest portal version X.Y.Z that works with this agent.'],
+  [minPortalLine(''), '<AgentMinPortalVersion> is missing in agent/v3/ServerDesk.Agent.csproj. Set it to the lowest portal version X.Y.Z that works with this agent.'],
+  [`<!-- ${minPortalLine('0.1.0')} -->`, '<AgentMinPortalVersion> is missing in agent/v3/ServerDesk.Agent.csproj. Set it to the lowest portal version X.Y.Z that works with this agent.'],
+  [minPortalLine('0.1.0') + minPortalLine('0.2.0'), '<AgentMinPortalVersion> is set more than once in agent/v3/ServerDesk.Agent.csproj.'],
+  ...['0.0.9', '0.2', '00.2.0', '0.02.0', 'v0.2.0', ' 0.2.0', '0.2.0-dev.abc1234', '0.2.0.0', 'dev']
+    .map(value => [minPortalLine(value), `<AgentMinPortalVersion> "${value}" in agent/v3/ServerDesk.Agent.csproj must be X.Y.Z and at least 0.1.0.`]),
+];
+/** The files that scripts/sign-agent-release.mjs runs with, without a package install. */
+const signFiles = ['scripts/sign-agent-release.mjs', 'scripts/agent-project.mjs', 'scripts/release-changelog.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs', 'runtime/portal-version.mjs', 'runtime/agent-release-verify.mjs'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 // Every process the test starts gets the env of this process without any
 // GITHUB_* variable, plus only what a case sets itself. On GitHub Actions the
@@ -110,10 +127,50 @@ test('the plan refuses a missing version and a version that is not X.Y.Z', () =>
   }
 });
 
-test('the plan decides from the project file, the ref and the agent-v* tags only', () => {
+test('the plan decides from the project file, the ref and the tags only', () => {
   // Release records of earlier builds have no say: only the tag publishes a version.
   assert.deepEqual(planAgentRelease({ csproj: csproj('4.7.4'), ref: main, tags: ['agent-v4.7.3'], builtins: [{ version: '4.7.4', signature: 'x' }] }), { version: '4.7.4', tag: 'agent-v4.7.4', release: true, prerelease: false });
   assert.equal(planAgentRelease.length, 1);
+});
+
+test('one reader takes both versions of the agent project file, and a missing or wrong minimum portal version stops the plan on main and dev', async () => {
+  const committed = readAgentProject(await readFile(path.join(root, agentProjectFile), 'utf8'));
+  assert.equal(agentProjectFile, 'agent/v3/ServerDesk.Agent.csproj');
+  assert.match(committed.version, /^4\.\d+\.\d+$/);
+  assert.equal(committed.minPortalVersion, '0.1.0');
+  assert.deepEqual(readAgentProject(csproj('4.7.4', minPortalLine('1.10.0'))), { version: '4.7.4', minPortalVersion: '1.10.0' });
+  assert.deepEqual(readAgentProject(csproj('4.7.4', `<!-- before ${minPortalLine('0.3.0')} -->${minPortalLine('0.2.0')}`)).minPortalVersion, '0.2.0', 'a comment does not count');
+  assert.throws(() => readAgentProject(csproj('4.7.4') + '<Version>4.7.5</Version>'), { message: '<Version> is set more than once in agent/v3/ServerDesk.Agent.csproj.' });
+  for (const [minPortal, message] of wrongMinPortals) {
+    for (const ref of [main, dev]) {
+      assert.throws(() => planAgentRelease({ csproj: csproj('4.7.4', minPortal), ref, sha: devSha, portalTags: ['v9.0.0'] }), { message }, `${ref}: ${minPortal}`);
+    }
+    // Also when the release exists already.
+    assert.throws(() => planAgentRelease({ csproj: csproj('4.7.4', minPortal), ref: main, tags: ['agent-v4.7.4'] }), { message });
+  }
+  // Every script that reads the project file for a release uses the one reader.
+  for (const file of ['agent-release', 'build-agent-v3', 'sign-agent-release']) {
+    const source = await readFile(path.join(root, 'scripts', `${file}.mjs`), 'utf8');
+    assert.ok(source.includes('readAgentProject(') && !source.includes('<\\/Version>') && !source.includes('<\\/AgentMinPortalVersion>'), file);
+  }
+});
+
+test('a main release stops while its minimum portal version is above every portal release', () => {
+  const plan = (minPortal, portalTags, extra = {}) => planAgentRelease({ csproj: csproj('4.7.4', minPortalLine(minPortal)), ref: main, sha: devSha, portalTags, ...extra });
+  const none = 'The agent needs portal 0.2.0 (<AgentMinPortalVersion> in agent/v3/ServerDesk.Agent.csproj), but there is no portal release yet. Release the portal first, then the agent.';
+  const lower = latest => `The agent needs portal 0.10.0 (<AgentMinPortalVersion> in agent/v3/ServerDesk.Agent.csproj), but the highest portal release is ${latest}. Release the portal first, then the agent.`;
+  // 0.1.0 needs no tag.
+  assert.equal(plan('0.1.0', []).release, true);
+  // A lower or equal minimum, compared as numbers.
+  for (const tags of [['v0.10.0'], ['v0.9.0', 'v0.10.1'], ['v1.0.0', 'v0.1.0']]) assert.equal(plan('0.10.0', tags).release, true, tags.join());
+  assert.throws(() => plan('0.10.0', ['v0.9.0', 'v0.1.0']), { message: lower('0.9.0') });
+  // Only vX.Y.Z tags count.
+  assert.throws(() => plan('0.2.0', []), { message: none });
+  assert.throws(() => plan('0.2.0', ['v0.2.0-rc.1', 'v00.2.0', '0.2.0', 'v0.2', 'agent-v4.7.3', 'V0.2.0']), { message: none });
+  assert.throws(() => plan('0.10.0', ['v0.9.0', 'v0.10.0-rc.1']), { message: lower('0.9.0') });
+  // A run that releases nothing does not stop, and dev may be ahead of every portal release.
+  assert.deepEqual(plan('0.2.0', [], { tags: ['agent-v4.7.4'] }), { version: '4.7.4', tag: 'agent-v4.7.4', release: false, prerelease: false });
+  assert.deepEqual(plan('0.2.0', [], { ref: dev }), { version: '4.7.4-dev.abc1234', tag: 'agent-v4.7.4-dev.abc1234', release: true, prerelease: true });
 });
 
 test('the plan CLI reads the files and tags of the current directory and writes GITHUB_OUTPUT or JSON', async () => {
@@ -190,6 +247,23 @@ test('the plan CLI reads the files and tags of the current directory and writes 
     assert.equal(missing.status, 1);
     assert.equal(missing.stderr.trim(), 'Add agent/v3/changelogs/4.7.4.json with version, features and fixes before publishing a new Agent release.');
     assert.ok(!existsSync(unused), 'no output after an error');
+    // A minimum portal version above the highest portal tag (v4.7.4) stops a release; the other tags do not count.
+    await writeFile(path.join(directory, 'agent', 'v3', 'changelogs', '4.7.4.json'), JSON.stringify({ version: '4.7.4', features: ['A'], fixes: [] }));
+    await writeFile(path.join(directory, agentProjectFile), csproj('4.7.4', minPortalLine('4.8.0')));
+    git('tag', 'v4.8.0-rc.1');
+    const unreleased = cli(['plan'], { GITHUB_REF: main, GITHUB_OUTPUT: unused });
+    assert.equal(unreleased.status, 1);
+    assert.equal(unreleased.stderr.trim(), 'The agent needs portal 4.8.0 (<AgentMinPortalVersion> in agent/v3/ServerDesk.Agent.csproj), but the highest portal release is 4.7.4. Release the portal first, then the agent.');
+    assert.ok(!existsSync(unused), 'no output after an error');
+    git('tag', 'v4.8.0');
+    assert.equal(cli(['plan'], { GITHUB_REF: main }).status, 0, 'the portal is released');
+    for (const ref of [main, dev]) {
+      await writeFile(path.join(directory, agentProjectFile), csproj('4.7.4', ''));
+      const noMinimum = cli(['plan'], { GITHUB_REF: ref, GITHUB_OUTPUT: unused });
+      assert.deepEqual([noMinimum.status, noMinimum.stderr.trim()], [1, wrongMinPortals[0][1]], ref);
+    }
+    await writeFile(path.join(directory, agentProjectFile), csproj('4.7.4'));
+    await rm(path.join(directory, 'agent', 'v3', 'changelogs', '4.7.4.json'));
     // An existing tag ends the run with a notice and exit 0; the changelog is not read then.
     git('tag', 'agent-v4.7.4');
     await writeFile(outputFile, '');
@@ -305,7 +379,8 @@ test('sign-agent-release.mjs needs the key, signs the path form into .build/, ch
   try {
     const version = '4.12.0', zipName = `ServerDesk-Agent-${version}-win-x64.zip`, exeName = `ServerDesk-Agent-${version}-win-x64.exe`;
     const put = async (relative, content) => { await mkdir(path.dirname(path.join(directory, relative)), { recursive: true }); await writeFile(path.join(directory, relative), content); };
-    for (const file of ['scripts/sign-agent-release.mjs', 'scripts/release-changelog.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs', 'runtime/agent-release-verify.mjs']) await put(file, await readFile(path.join(root, file)));
+    for (const file of signFiles) await put(file, await readFile(path.join(root, file)));
+    await put(agentProjectFile, csproj(version));
     const zip = Buffer.from('zip bytes of the agent 4.12.0'), exe = Buffer.alloc(agentReleasePartSize + 10);
     for (let index = 0; index < exe.length; index += 4093) exe[index] = index % 241;
     const exeParts = partsOf(exe, exeName);
@@ -401,17 +476,61 @@ test('the assets are the formatted record, the exact signed manifest and the sig
 
 test('the release notes come from the changelog of the signed manifest', () => {
   assert.equal(agentReleaseNotes(signed().record), [
-    'Windows agent 4.7.4 (x64, protocol 3)', '', 'Features:', '- A', '', 'Fixes:', '- B', '- C', '',
+    'Windows agent 4.7.4 (x64, protocol 3)', 'Minimum portal version: 0.1.0', '', 'Features:', '- A', '', 'Fixes:', '- B', '- C', '',
     'The manifest signature checks against ServerDesk/agent/v3/release-public.pem.',
   ].join('\n'));
   const fixesOnly = agentReleaseNotes(signed({ changelog: { features: [], fixes: ['B'] } }).record);
-  assert.equal(fixesOnly, 'Windows agent 4.7.4 (x64, protocol 3)\n\nFixes:\n- B\n\nThe manifest signature checks against ServerDesk/agent/v3/release-public.pem.');
+  assert.equal(fixesOnly, 'Windows agent 4.7.4 (x64, protocol 3)\nMinimum portal version: 0.1.0\n\nFixes:\n- B\n\nThe manifest signature checks against ServerDesk/agent/v3/release-public.pem.');
   assert.doesNotMatch(fixesOnly, /Features/);
   const featuresOnly = agentReleaseNotes(signed({ changelog: { features: ['A'], fixes: [] } }).record);
   assert.doesNotMatch(featuresOnly, /Fixes/);
   // Without earlier changelogs the text stays as it was.
   assert.equal(agentReleaseNotes(signed().record, []), agentReleaseNotes(signed().record));
   assert.equal(agentReleaseNotes(signed({ changelog: { features: [], fixes: ['B'] } }).record, []), fixesOnly);
+});
+
+test('the release notes name the minimum portal version of the signed manifest directly after the agent version', async () => {
+  const withMinimum = (version, minPortalVersion) => signed({ version, mutate: manifest => ({ ...manifest, minPortalVersion }) });
+  assert.ok(agentReleaseNotes(withMinimum('4.7.4', '0.2.0').record).startsWith('Windows agent 4.7.4 (x64, protocol 3)\nMinimum portal version: 0.2.0\n\nFeatures:'));
+  const devNotes = agentReleaseNotes(withMinimum(devVersion, '1.10.0').record);
+  assert.ok(devNotes.startsWith(`${agentDevNotesLine(devVersion)}\n\nWindows agent ${devVersion} (x64, protocol 3)\nMinimum portal version: 1.10.0\n\n`), devNotes);
+  // assets writes the line, and verify --check-notes computes the same text. The project file has no say.
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'serverdesk-agent-min-portal-notes-'));
+  try {
+    const { record, zip, exe } = withMinimum('4.7.4', '0.2.0'), put = async (relative, content) => { await mkdir(path.dirname(path.join(directory, relative)), { recursive: true }); await writeFile(path.join(directory, relative), content); };
+    await put('agent/v3/release-public.pem', publicKeyPem);
+    await put(agentProjectFile, csproj('4.7.4', minPortalLine('0.9.0')));
+    await put('.build/ServerDesk-Agent-4.7.4-win-x64.zip', zip);
+    await put('.build/agent-v3-publish/ServerDesk.Agent.exe', exe);
+    await put('.build/agent-v3-release.json', JSON.stringify(record, null, 2) + '\n');
+    const cli = args => spawnSync(process.execPath, [script, ...args], { cwd: directory, encoding: 'utf8', env: childEnv() });
+    const collected = cli(['assets', '--out', 'out']);
+    assert.equal(collected.status, 0, collected.stderr);
+    assert.equal(await readFile(path.join(directory, 'out', 'notes.md'), 'utf8'), agentReleaseNotes(record) + '\n');
+    const verified = cli(['verify', '--dir', 'out', '--version', '4.7.4', '--check-notes']);
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.deepEqual((await readdir(path.join(directory, 'out'))).sort(), ['ServerDesk-Agent-4.7.4-manifest.json', 'ServerDesk-Agent-4.7.4-manifest.sig', 'ServerDesk-Agent-4.7.4-release.json', 'ServerDesk-Agent-4.7.4-win-x64.exe', 'ServerDesk-Agent-4.7.4-win-x64.zip', 'notes.md'], 'the same five files');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('the check and the schema accept no minPortalVersion or X.Y.Z, and refuse every other value and any other key', () => {
+  const recordOf = change => signed({ mutate: manifest => ({ ...manifest, ...change }) }).record;
+  const schemaAccepts = record => manifestSchema.safeParse(JSON.parse(record.manifest)).success;
+  for (const change of [{}, { minPortalVersion: '0.1.0' }, { minPortalVersion: '0.0.1' }, { minPortalVersion: '12.34.56' }]) {
+    const record = recordOf(change);
+    assert.equal(verifyAgentRelease({ record, publicKeyPem, version: '4.7.4' }).minPortalVersion, change.minPortalVersion);
+    assert.equal(schemaAccepts(record), true, JSON.stringify(change));
+  }
+  for (const minPortalVersion of ['0.2.0-dev.abc1234', '00.2.0', '0.02.0', '0.2', 'v0.2.0', ' 0.2.0', '0.2.0\n', '', 2, null, ['0.2.0'], { version: '0.2.0' }, true]) {
+    const record = recordOf({ minPortalVersion });
+    assert.throws(() => verifyAgentRelease({ record, publicKeyPem, version: '4.7.4' }), error => error.reason === 'manifestInvalid' && error.message === 'The minPortalVersion of the agent release manifest must be X.Y.Z.', JSON.stringify(minPortalVersion));
+    assert.equal(schemaAccepts(record), false, JSON.stringify(minPortalVersion));
+  }
+  assert.equal(schemaAccepts(recordOf({ minimumPortalVersion: '0.2.0' })), false, 'another unknown key');
+  // A value outside the signature: the record keys stay, and a changed manifest fails its signature.
+  const record = recordOf({ minPortalVersion: '0.2.0' });
+  verifyMessage({ record: { ...record, minPortalVersion: '0.2.0' } }, 'The agent release record must have exactly the keys id, version, manifest, signature, sha256, size and createdAt.');
+  assert.throws(() => verifyAgentRelease({ record: { ...record, manifest: record.manifest.replace('"minPortalVersion":"0.2.0"', '"minPortalVersion":"0.1.0"') }, publicKeyPem, version: '4.7.4' }), error => error.reason === 'signatureInvalid');
 });
 
 test('the release notes list the earlier changelogs of the same major version, newest first, after the signed block', () => {
@@ -425,7 +544,7 @@ test('the release notes list the earlier changelogs of the same major version, n
   ];
   const notes = agentReleaseNotes(record, earlier);
   assert.equal(notes, [
-    'Windows agent 4.16.0 (x64, protocol 3)', '', 'Features:', '- Signed feature', '',
+    'Windows agent 4.16.0 (x64, protocol 3)', 'Minimum portal version: 0.1.0', '', 'Features:', '- Signed feature', '',
     'Earlier agent 4 versions, newest first. An update from an older agent also contains these changes.', '',
     '### 4.10.0', '', 'Features:', '- Feature of 4.10.0', '', 'Fixes:', '- Fix of 4.10.0', '- Second fix of 4.10.0', '',
     '### 4.9.0', '', 'Fixes:', '- Fix of 4.9.0', '',
@@ -883,7 +1002,7 @@ test('the sign job stages the build in the layout that upload-artifact produces'
         await writeFile(path.join(downloaded, entry), built[file]);
       }
       const checkout = path.join(directory, 'checkout');
-      await checkoutWith(checkout, ['scripts/agent-release.mjs', 'scripts/release-changelog.mjs', 'runtime/agent-release-verify.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs']);
+      await checkoutWith(checkout, ['scripts/agent-release.mjs', 'scripts/agent-project.mjs', 'scripts/app-release.mjs', 'scripts/release-changelog.mjs', 'runtime/agent-release-verify.mjs', 'runtime/portal-version.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs']);
       const variables = { RUNNER_TEMP: runnerTemp, ...Object.fromEntries(Object.entries(stage.env).map(([name, value]) => [name, expression(value)])) };
       const [program, ...args] = commandWords(stage.run, variables);
       assert.equal(program, 'node');
@@ -1020,7 +1139,7 @@ test('build-agent-v3.mjs writes only to .build/, describes the 20 MiB parts from
   try {
     const version = '4.20.0';
     const put = async (relative, content) => { await mkdir(path.dirname(path.join(directory, relative)), { recursive: true }); await writeFile(path.join(directory, relative), content); };
-    for (const file of ['scripts/build-agent-v3.mjs', 'runtime/agent-release-verify.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs']) await put(file, await readFile(path.join(root, file)));
+    for (const file of ['scripts/build-agent-v3.mjs', 'scripts/agent-project.mjs', 'runtime/agent-release-verify.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs', 'runtime/portal-version.mjs']) await put(file, await readFile(path.join(root, file)));
     await put('agent/v3/ServerDesk.Agent.csproj', csproj(version));
     try { symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir'); } catch (error) {
       if (error?.code === 'EPERM') { t.skip('creating links needs more rights here'); return; }
@@ -1049,6 +1168,16 @@ test('build-agent-v3.mjs writes only to .build/, describes the 20 MiB parts from
       assert.ok(refusedVersion.stderr.includes(`The build version "${requested}" must be ${version} or ${version}-dev.<sha7>.`), refusedVersion.stderr);
     }
     await rm(path.join(directory, '.build'), { recursive: true, force: true });
+    // A missing or wrong minimum portal version stops the build before dotnet publish.
+    for (const [minPortal, message] of [wrongMinPortals[0], wrongMinPortals[4]]) {
+      await put(agentProjectFile, csproj(version, minPortal));
+      const stopped = build();
+      assert.equal(stopped.status, 1);
+      assert.ok(stopped.stderr.includes(message), stopped.stderr);
+      assert.equal(existsSync(path.join(directory, '.build')), false, 'nothing is built');
+    }
+    // The artifact does not hold the value: the signing step reads it from its own checkout.
+    await put(agentProjectFile, csproj(version, minPortalLine('0.2.0')));
     const built = build();
     assert.equal(built.status, 0, built.stderr + built.stdout);
     assert.ok(JSON.parse(await readFile(path.join(directory, '.build', 'publish-args.json'), 'utf8')).includes('-p:ServerDeskDevSuffix='), 'a local build passes an empty suffix');
@@ -1059,6 +1188,7 @@ test('build-agent-v3.mjs writes only to .build/, describes the 20 MiB parts from
     assert.deepEqual(artifact.parts, partsOf(zip, `ServerDesk-Agent-${version}-win-x64.zip`).map(({ path: entry, sha256, size }) => ({ path: entry, size, sha256 })), 'the ZIP parts are its 20 MiB slices');
     assert.deepEqual(artifact.exe.parts, partsOf(exe, `ServerDesk-Agent-${version}-win-x64.exe`).map(({ path: entry, sha256, size }) => ({ path: entry, size, sha256 })), 'the EXE parts are its 20 MiB slices');
     assert.equal(artifact.exe.parts.length, 2);
+    assert.deepEqual(Object.keys(artifact), ['version', 'arch', 'protocolVersion', 'size', 'sha256', 'path', 'parts', 'layout', 'exe'], 'no minimum portal version in the artifact');
     // The tag agent-v<version> means published: refused before any file is touched.
     git('tag', `agent-v${version}`);
     await rm(path.join(directory, '.build'), { recursive: true, force: true });
@@ -1110,7 +1240,7 @@ test('the notes of a dev pre-release start with the dev line and select the earl
   const earlier = [{ version: '4.12.1', features: ['Not earlier: the base itself'], fixes: [] }, { version: '4.12.0', features: ['Feature of 4.12.0'], fixes: [] }, { version: '3.9.0', features: ['Other major'], fixes: [] }];
   const notes = agentReleaseNotes(record, earlier);
   assert.equal(agentDevNotesLine(devVersion), 'Dev pre-release 4.12.1-dev.abc1234 from the dev branch. Portals import it only when an owner turns on dev builds.');
-  assert.ok(notes.startsWith(agentDevNotesLine(devVersion) + '\n\nWindows agent 4.12.1-dev.abc1234 (x64, protocol 3)\n\nFeatures:\n- Dev build from commit abc1234.'), notes);
+  assert.ok(notes.startsWith(agentDevNotesLine(devVersion) + '\n\nWindows agent 4.12.1-dev.abc1234 (x64, protocol 3)\nMinimum portal version: 0.1.0\n\nFeatures:\n- Dev build from commit abc1234.'), notes);
   assert.ok(notes.includes('Earlier agent 4 versions, newest first.') && notes.includes('### 4.12.0') && !notes.includes('### 4.12.1') && !notes.includes('### 3.9.0'), notes);
   assert.ok(!agentReleaseNotes(signed().record).startsWith('Dev pre-release'), 'a release has no dev line');
   // assets writes the same text, and verify --check-notes computes it again.
@@ -1138,12 +1268,107 @@ test('the notes of a dev pre-release start with the dev line and select the earl
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+// The manifest keys that portal 0.1.0 accepts (its strict schema at v0.1.0). An
+// agent for 0.1.0 must never have another key: that portal refuses it for good.
+const portal010Keys = ['version', 'protocolVersion', 'minProtocolVersion', 'os', 'arch', 'url', 'path', 'sha256', 'size', 'parts', 'layout', 'exe', 'changelog', 'createdAt'];
+
+test('sign-agent-release.mjs writes minPortalVersion only above 0.1.0, from its own project file, and keeps the first value of a build', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'serverdesk-agent-min-portal-'));
+  try {
+    const put = async (relative, content) => { await mkdir(path.dirname(path.join(directory, relative)), { recursive: true }); await writeFile(path.join(directory, relative), content); };
+    for (const file of signFiles) await put(file, await readFile(path.join(root, file)));
+    const keyFile = path.join(directory, 'release-private.pem'), target = path.join(directory, '.build', 'agent-v3-release.json');
+    await writeFile(keyFile, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    await put('agent/v3/release-public.pem', publicKeyPem);
+    await put('agent/v3/changelogs/4.12.1.json', JSON.stringify({ version: '4.12.1', features: ['A'], fixes: [] }));
+    /** Puts one build into .build/; extra is what a changed artifact adds. */
+    const build = async (version, bytes, extra = {}) => {
+      const zip = Buffer.from(`zip ${bytes}`), exe = Buffer.from(`exe ${bytes}`), name = `ServerDesk-Agent-${version}-win-x64`;
+      await put(`.build/${name}.zip`, zip);
+      await put('.build/agent-v3-publish/ServerDesk.Agent.exe', exe);
+      await put('.build/agent-v3-artifact.json', JSON.stringify({ version, arch: 'x64', protocolVersion: 3, size: zip.length, sha256: hash(zip), path: `/downloads/${name}.zip`, parts: [], layout: 'single-exe', exe: { path: `/downloads/${name}.exe`, size: exe.length, sha256: hash(exe), parts: [] }, ...extra }));
+    };
+    const run = () => spawnSync(process.execPath, ['scripts/sign-agent-release.mjs'], { cwd: directory, encoding: 'utf8', env: childEnv({ SERVERDESK_RELEASE_KEY_FILE: keyFile }) });
+    const project = (version, minPortal) => put(agentProjectFile, csproj(version, minPortalLine(minPortal)));
+    const sign = async () => {
+      const result = run();
+      assert.equal(result.status, 0, result.stderr);
+      const record = JSON.parse(await readFile(target, 'utf8'));
+      const manifest = verifyAgentRelease({ record, publicKeyPem, version: record.version });
+      assert.equal(manifestSchema.safeParse(manifest).success, true);
+      return { record, manifest, printed: JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1)).minPortalVersion };
+    };
+    const refuse = async message => {
+      const before = existsSync(target) ? await readFile(target, 'utf8') : null, result = run();
+      assert.equal(result.status, 1, result.stdout);
+      assert.ok(result.stderr.includes(message), result.stderr);
+      assert.equal(existsSync(target) ? await readFile(target, 'utf8') : null, before, 'nothing written after a refusal');
+    };
+
+    // 0.1.0: exactly the keys that portal 0.1.0 accepts. A value in the artifact is ignored.
+    await project('4.12.1', '0.1.0');
+    await build('4.12.1', 'one', { minPortalVersion: '9.0.0', AgentMinPortalVersion: '9.0.0' });
+    const first = await sign();
+    assert.deepEqual(Object.keys(first.manifest).filter(key => !portal010Keys.includes(key)), []);
+    assert.deepEqual(Object.keys(first.manifest), ['version', 'protocolVersion', 'minProtocolVersion', 'os', 'arch', 'path', 'sha256', 'size', 'layout', 'exe', 'changelog', 'createdAt']);
+    assert.equal(first.printed, '0.1.0', 'the approver sees the minimum also without the field');
+
+    // The same build again: no value stays no value, whatever the project file says now.
+    await project('4.12.2', '0.2.0');
+    const again = await sign();
+    assert.deepEqual([again.record.manifest, again.record.id, again.printed], [first.record.manifest, first.record.id, '0.1.0']);
+    await put(agentProjectFile, '<Project></Project>');
+    assert.equal((await sign()).record.manifest, first.record.manifest, 'a signed build does not need the project file');
+
+    // 0.2.0: only minPortalVersion more. The same build keeps it.
+    await project('4.12.1', '0.2.0');
+    await build('4.12.1', 'two', { minPortalVersion: '0.1.0' });
+    const second = await sign();
+    assert.deepEqual(Object.keys(second.manifest).filter(key => !portal010Keys.includes(key)), ['minPortalVersion']);
+    assert.deepEqual([second.manifest.minPortalVersion, second.printed, Object.keys(second.manifest).length], ['0.2.0', '0.2.0', Object.keys(first.manifest).length + 1]);
+    await project('4.12.1', '0.1.0');
+    const kept = await sign();
+    assert.deepEqual([kept.record.manifest, kept.printed], [second.record.manifest, '0.2.0']);
+
+    // A dev build has the same value, without a suffix.
+    await project('4.12.1', '0.3.0');
+    await build(devVersion, 'dev');
+    assert.deepEqual([(await sign()).manifest.minPortalVersion], ['0.3.0']);
+
+    // A new build stops for a missing or wrong value and for another <Version>.
+    await build('4.12.1', 'three');
+    for (const [minPortal, message] of wrongMinPortals) { await put(agentProjectFile, csproj('4.12.1', minPortal)); await refuse(message); }
+    await project('4.12.2', '0.1.0');
+    await refuse('The build has the version 4.12.1, but <Version> in agent/v3/ServerDesk.Agent.csproj is 4.12.2. Build the agent from this checkout.');
+    await build('4.12.3-dev.abc1234', 'four');
+    await refuse('The build has the version 4.12.3-dev.abc1234, but <Version> in agent/v3/ServerDesk.Agent.csproj is 4.12.2. Build the agent from this checkout.');
+    // A record of the same build that cannot be read counts as a new build.
+    await build('4.12.1', 'five');
+    await project('4.12.1', '0.2.0');
+    await put('.build/agent-v3-release.json', JSON.stringify({ version: '4.12.1', sha256: hash(Buffer.from('zip five')), manifest: '{ not json' }));
+    assert.equal((await sign()).manifest.minPortalVersion, '0.2.0');
+
+    // The limit of 8192 characters counts the new field too.
+    await rm(target);
+    const field = '"minPortalVersion":"0.2.0",'.length, base = second.record.manifest.length - JSON.stringify({ features: ['A'], fixes: [] }).length;
+    for (const [minPortal, length, fits] of [['0.2.0', 8192 - base, true], ['0.2.0', 8193 - base, false], ['0.1.0', 8192 - base + field, true]]) {
+      await rm(target, { force: true });
+      await project('4.12.1', minPortal);
+      await build('4.12.1', 'two');
+      await put('agent/v3/changelogs/4.12.1.json', JSON.stringify({ version: '4.12.1', ...changelogOfLength(length) }));
+      if (fits) assert.equal((await sign()).record.manifest.length, 8192);
+      else await refuse('Signed manifest including release notes exceeds 8192 characters. Shorten the release notes.');
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('sign-agent-release.mjs signs a dev build with the changelog of its base when valid, else with one generated line', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'serverdesk-agent-dev-sign-'));
   try {
     const put = async (relative, content) => { await mkdir(path.dirname(path.join(directory, relative)), { recursive: true }); await writeFile(path.join(directory, relative), content); };
-    for (const file of ['scripts/sign-agent-release.mjs', 'scripts/release-changelog.mjs', 'runtime/release-manifest.mjs', 'runtime/release-version.mjs', 'runtime/agent-release-verify.mjs']) await put(file, await readFile(path.join(root, file)));
+    for (const file of signFiles) await put(file, await readFile(path.join(root, file)));
     const zipName = `ServerDesk-Agent-${devVersion}-win-x64.zip`, exeName = `ServerDesk-Agent-${devVersion}-win-x64.exe`;
+    await put(agentProjectFile, csproj('4.12.1'));
     const zip = Buffer.from('zip bytes of a dev agent'), exe = Buffer.from('exe bytes of a dev agent');
     await put(`.build/${zipName}`, zip);
     await put('.build/agent-v3-publish/ServerDesk.Agent.exe', exe);

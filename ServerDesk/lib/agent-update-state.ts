@@ -1,7 +1,7 @@
 import type {Job,Server} from './types';
 import {isReleaseDownloadPath,releaseFileEntries,releaseManifestForm} from '../runtime/release-manifest.mjs';
 import {baseVersion,compareReleaseRank,isDevVersion} from '../runtime/release-version.mjs';
-export type DeviceRelease={id:string;version:string;manifest:Record<string,unknown>|string;signature:string;sha256:string;size:number;createdAt:number;active?:boolean;latest?:boolean;dev?:boolean;changelog?:{features:string[];fixes:string[]}|null};
+export type DeviceRelease={id:string;version:string;manifest:Record<string,unknown>|string;signature:string;sha256:string;size:number;createdAt:number;active?:boolean;latest?:boolean;dev?:boolean;minPortalVersion?:string;portalTooOld?:boolean;changelog?:{features:string[];fixes:string[]}|null};
 export type DeviceUpdateCampaign={id:string;serverId:string;version:string;state:string;result?:string|null;notBefore?:number|null;createdAt?:number};
 export type UpdateReceipt={jobId:string;version:string;createdAt:number};
 export type DeviceUpdateState={phase:'scheduled'|'queued'|'installing'|'waiting'|'verified'|'failed';version:string;message?:string|null;notBefore?:number|null};
@@ -31,8 +31,9 @@ function usableFiles(manifest:Record<string,unknown>){
  if(manifestForm(manifest)!=='path')return false;
  return releaseFileEntries(manifest).every(file=>isReleaseDownloadPath(file.path));
 }
+/** Whether an update can use a release: active, not for a newer portal (portalTooOld of the server), and with a valid manifest. */
 export function usableDeviceRelease(release:DeviceRelease){
- if(!release||release.active===false||typeof release.id!=='string'||!release.id||!agentVersion(release.version)||typeof release.signature!=='string'||!release.signature||release.signature.length>256||!Number.isSafeInteger(release.size)||release.size<=0||release.size>104857600||!/^[a-f0-9]{64}$/.test(release.sha256))return false;
+ if(!release||release.active===false||release.portalTooOld===true||typeof release.id!=='string'||!release.id||!agentVersion(release.version)||typeof release.signature!=='string'||!release.signature||release.signature.length>256||!Number.isSafeInteger(release.size)||release.size<=0||release.size>104857600||!/^[a-f0-9]{64}$/.test(release.sha256))return false;
  const manifest=manifestOf(release);
  if(!manifest||manifest.version!==release.version||manifest.sha256!==release.sha256||manifest.size!==release.size||manifest.protocolVersion!==3||manifest.minProtocolVersion!==3||manifest.arch!=='x64'||!Array.isArray(manifest.os)||!manifest.os.length)return false;
  if(!usableFiles(manifest))return false;

@@ -1,5 +1,5 @@
-import packageJson from '../package.json' with { type: 'json' };
 import {sql} from './database.mjs';
+import { portalVersion } from './portal-version.mjs';
 
 // Usage data for product improvement (docs/usage-data.md). The payload carries
 // three values and the schema number without any personal reference, and the
@@ -19,11 +19,6 @@ import {sql} from './database.mjs';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- env stays in the signature, so the later condition needs no change at the callers
 export function usageDataEnabled(env) {
   return false;
-}
-
-/** The portal version from package.json, or 'unknown' if it is missing or malformed. */
-export function portalVersion(value = packageJson.version) {
-  return typeof value === 'string' && /^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(value) ? value : 'unknown';
 }
 
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];
