@@ -11,16 +11,20 @@
 .sdx-release-source-note svg { flex: none; margin-top: 4px; }
 .sdx-release-source-heading { margin: 0; padding: 8px; color: var(--sd-muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 /* The lists below the state: space between two of them. */
-.sdx-release-source-list + .sdx-release-source-list { padding-top: 16px; }
+.sdx-release-source-list + .sdx-release-source-list { padding-top: var(--sd-space-4); }
 /* A release row: the icon tile, then the version or tag and its tags. A version stays on one line; only a name that
    is wider than its card breaks (break-word does not shrink the column to single characters). */
-.sdx-release-name { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
-.sdx-release-source-warning { padding: 0 16px 16px; }
-.sdx-release-source-deleted { padding: 16px; }
+.sdx-release-name { display: inline-flex; align-items: center; gap: var(--sd-space-2); max-width: 100%; }
+.sdx-release-source-warning { padding: 0 var(--sd-space-4) var(--sd-space-4); }
+.sdx-release-source-deleted { padding: var(--sd-space-4); }
+/* The cards do not touch the head of the open disclosure. */
+.sdx-release-source-deleted .sdx-table-wrap-cards { margin-top: var(--sd-space-3); }
 /* The full-width table below the settings column. */
 .sdx-release-tables { display: grid; gap: 16px; min-width: 0; }
 .sdx-release-version { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .sdx-release-version > .mono { min-width: 0; overflow-wrap: break-word; }
+/* A tag or state never breaks inside; it wraps as a whole to the next line. */
+.sdx-release-version > :is(.sdx-tag, .sdx-pill) { flex: none; white-space: nowrap; }
 /* The release drawer: facts, the changelog sections and the SHA-256. */
 .sdx-release-details { display: grid; gap: 24px; }
 .sdx-release-signed { display: inline-flex; align-items: center; gap: 4px; }

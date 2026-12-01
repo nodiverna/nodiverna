@@ -91,7 +91,7 @@ export function ReleaseSource({source,now,onDevBuilds,devBuildsBusy=false,busy=f
  const deleted:DataColumn<ReleaseDeletedRow>[]=[
   {id:'version',label:t('releaseSource.col.version'),primary:true,cell:row=>name(row)},
   {id:'deleted',label:t('releaseSource.deletedAt'),cell:row=>time(row.deletedAt)},
-  {id:'actions',label:t('fleet.col.actions'),hideLabel:true,className:'sdx-col-actions',align:'end',cell:row=>row.reimportRequested
+  {id:'actions',label:t('fleet.col.actions'),hideLabel:true,className:'sdx-col-actions',cardFoot:true,align:'end',cell:row=>row.reimportRequested
    ?<StatusPill kind="waiting">{t('releaseSource.reimportRequested')}</StatusPill>
    :<Btn size="sm" icon={Download} aria-label={t('releaseSource.reimportLabel',{version:releaseLabel(row)})} loading={importing===row.tag} blocked={reimportBlockedReason(row,source,busy,t)} onClick={()=>onReimport(row)}>{t('releaseSource.reimport')}</Btn>},
  ];

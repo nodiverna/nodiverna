@@ -279,6 +279,8 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  check(heads(ui.failures()),[['Version',false],['Details',false],[de('releaseSource.col.checked'),false]],'Failed imports: Version, Details, Checked');
  check(heads(ui.imports()),[['Version',false],[de('releaseSource.source'),false],[de('extensions.releases.col.imported'),false],[de('fleet.col.actions'),true]],'Imported releases: Version, Source, Imported and the row menu, no result column');
  check(heads(ui.deleted()),[['Version',false],[de('releaseSource.deletedAt'),false],[de('fleet.col.actions'),true]],'Deleted releases: Version, Deleted and the action');
+ // In card mode the wide "Import again" button (or its pill) has its own line; the small row menus stay next to the name.
+ check([ui.deleted(),ui.imports(),ui.table()].map(table=>table.props.columns.filter(column=>column.className==='sdx-col-actions').map(column=>column.cardFoot??false)),[[true],[false],[false]],'only the action of the deleted releases has its own card line');
  for(const table of [ui.failures(),ui.imports(),ui.deleted()])check([table.props.cards,table.props.variant,typeof table.props.entranceId],[true,'flush','string'],`${table.props.label}: a flush DataTable with cards`);
  const cell=(table,column,row)=>table.props.columns.find(item=>item.id===column).cell(row);
  check(imports.map(row=>cell(ui.imports(),'source',row)),['—',de('releaseSource.origin.github'),de('releaseSource.origin.folder')],'a null source shows —');
@@ -425,6 +427,7 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  ok(!/releaseActionNeedsStepUp|releaseStepUpActions/.test(sources[0]+sources[1]),'the release pages use no release step-up set');
  const css=fs.readFileSync('ui/settings/release-management.css','utf8');
  ok(!/--sd-text-kpi|sdx-release-source-when|\.sd-release-/.test(css),'no KPI-size text and no classic release rules');
+ ok(/\.sdx-release-version > :is\(\.sdx-tag, \.sdx-pill\) \{ flex: none; white-space: nowrap; \}/.test(css),'a tag or state never breaks inside its pill');
  ok(!/\.sdx-pill \{[^}]*height|\.sdx-tag \{[^}]*height/.test(css),'no page-local pill or tag size: the focal pill is StatusPill size="lg", the Latest tag the kit tag');
 }
 console.log(`PASS release management view (${checks} checks): one SettingsPage with loading and error, Check now as the page primary with its blocked reason, polling and the console refresh; the release source card with the state first, the failure notice, Facts and the imports with their reasons, without a token form; the releases DataTable, its row menu and both confirmations with step-up; the details Drawer; the empty catalog; the three lists with paging and the releases that are not usable; the shared delete flow; Import again; the focus; the source guards.`);

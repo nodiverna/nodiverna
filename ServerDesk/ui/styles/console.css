@@ -1483,6 +1483,8 @@ html[data-ui="redesign"] select:disabled { opacity: .55; cursor: not-allowed; }
 .sdx-data-card-title-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .sdx-data-card-title-check.sdx-data-card-title-actions { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px; }
 .sdx-data-card-actions { display: inline-flex; align-items: center; gap: 4px; margin-block: -4px; }
+/* An actions column with cardFoot: its own line below the facts. */
+.sdx-data-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sd-space-2); min-width: 0; padding-top: var(--sd-space-1); }
 .sdx-check-blocked input { cursor: not-allowed; opacity: .45; }
 .sdx-data-card.sdx-data-card-selected { border-color: color-mix(in srgb, var(--sd-accent) 25%, var(--sd-line)); border-inline-start: 3px solid var(--sd-accent); padding-inline-start: 14px; background: var(--sd-accent-soft); }
 .sdx-data-cards-all { display: flex; align-items: center; gap: 4px; min-height: 32px; margin: 0 0 8px; padding-inline: 16px; font-size: 12.5px; font-weight: 600; cursor: pointer; }

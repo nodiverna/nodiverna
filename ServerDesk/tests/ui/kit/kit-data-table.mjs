@@ -282,6 +282,15 @@ ok(!render(h(DataTable,base)).includes('sdx-table-sticky-actions')&&!render(h(Da
  ok(!/<dt>Actions<\/dt>/.test(html),'the actions column is no fact');
  const cardTree=walk(tree(DataCards,withActions));
  ok(cardTree.filter(node=>node.type===Menu).length===2,'one row Menu per card, the same element as in the table');
+ // cardFoot: a wide action gets its own line below the facts, so the title keeps the full width. The table is the same.
+ const wide={id:'again',label:'Again',hideLabel:true,className:'sdx-col-actions',cell:row=>h('button',{type:'button',className:'again'},`Again ${row.name}`)};
+ const wideCards=render(h(DataCards,{...base,columns:[...columns,{...wide,cardFoot:true}]}));
+ check([...wideCards.matchAll(/<div class="sdx-data-card-foot"><button type="button" class="again">([^<]+)<\/button><\/div><\/li>/g)].map(match=>match[1]),['Again Alpha','Again Beta'],'cardFoot: the action is the last line of its card');
+ ok(!/sdx-data-card-title-actions|sdx-data-card-actions|<dt>Again<\/dt>/.test(wideCards),'cardFoot: the title line has no action, and the action is no fact');
+ const both=render(h(DataCards,{...base,columns:[...columns,actionsColumn,{...wide,cardFoot:true}]}));
+ check([(both.match(/sdx-data-card-title-actions/g)??[]).length,(both.match(/sdx-data-card-foot/g)??[]).length],[2,2],'a row menu next to it stays at the end of the title line');
+ check([render(h(DataCards,withActions)).includes('sdx-data-card-foot'),render(h(DataCards,{...base,columns:[...columns,{...wide,cardFoot:false}]}))===render(h(DataCards,{...base,columns:[...columns,wide]}))],[false,true],'without cardFoot the cards do not change');
+ check(render(h(DataTable,{...base,cards:false,columns:[...columns,{...wide,cardFoot:true}]})),render(h(DataTable,{...base,cards:false,columns:[...columns,wide]})),'cardFoot does not change the table');
  // selectable: rows without a checkbox, the head selects only selectable rows.
  const changes=[];const selection={selected:[],onChange:keys=>changes.push(keys),rowLabel:row=>`Select ${row.name}`,allLabel:'Select all visible',selectable:row=>row.id!=='a'};
  html=render(h(DataTable,{...base,selection}));

@@ -149,6 +149,11 @@ export type DataColumn<Row>={id:string;
  card?:boolean;
  /** false leaves the column out of the table: a fact only in card mode, for a line the table columns already spell out. */
  table?:boolean;
+ /**
+  * An actions column (sdx-col-actions) whose cell is wider than a row menu, for example a button with text: in card
+  * mode it gets its own line below the facts, so the title keeps the full width. No effect on the table.
+  */
+ cardFoot?:boolean;
  /** The head text is only for screen readers (sr-only), for example a row menu column. */
  hideLabel?:boolean;
  /** An extra class of the head and the cells, for example sdx-col-actions or sdx-col-check. */
@@ -437,11 +442,11 @@ const ClockedDataRow=memo(function ClockedDataRow<Row>(props:TableRowViewProps<R
  return tableRow(props,now);
 }) as <Row>(props:TableRowViewProps<Row>)=>ReactNode;
 
-/** The columns of a card: the title, the actions at the end of the title line, the facts. */
-type CardLayout<Row>={primary?:DataColumn<Row>;actions:readonly DataColumn<Row>[];facts:readonly DataColumn<Row>[]};
+/** The columns of a card: the title, the actions at the end of the title line, the facts, and the actions on their own line (cardFoot). */
+type CardLayout<Row>={primary?:DataColumn<Row>;actions:readonly DataColumn<Row>[];facts:readonly DataColumn<Row>[];foot:readonly DataColumn<Row>[]};
 type CardViewProps<Row>=RowProps<Row>&{layout:CardLayout<Row>};
 function dataCard<Row>(props:CardViewProps<Row>,now:number){
- const {row,rowKey:key,layout:{primary,actions,facts},handlers,openable,checkable,selected,highlight,focusTarget,leaving,className,style}=props;
+ const {row,rowKey:key,layout:{primary,actions,facts,foot},handlers,openable,checkable,selected,highlight,focusTarget,leaving,className,style}=props;
  return <li className={cx('sdx-data-card',openable&&'sdx-data-card-open sdx-lift',selected&&'sdx-data-card-selected',highlight&&'sdx-row-highlight',leaving&&'sdx-row-leaving',className)} {...markAttributes(key,highlight,focusTarget)} {...(leaving?{inert:true,'aria-hidden':true}:{})} onClick={openable?rowClick(row,handlers.open):undefined} style={style}>
   <div className={cx('sdx-data-card-title',checkable!==undefined&&'sdx-data-card-title-check',actions.length>0&&'sdx-data-card-title-actions')}>
    {checkable!==undefined&&(checkable?rowCheck(props):<span aria-hidden="true"/>)}
@@ -449,6 +454,7 @@ function dataCard<Row>(props:CardViewProps<Row>,now:number){
    {actions.length>0&&<span className="sdx-data-card-actions">{actions.map(column=><Fragment key={column.id}>{column.cell(row,now)}</Fragment>)}</span>}
   </div>
   {facts.length>0&&<Facts items={facts.map(column=>({id:column.id,label:column.label,value:withAside(column,row,column.cell(row,now)),mono:column.mono}))}/>}
+  {foot.length>0&&<div className="sdx-data-card-foot">{foot.map(column=><Fragment key={column.id}>{column.cell(row,now)}</Fragment>)}</div>}
  </li>;
 }
 const DataCard=memo(function DataCard<Row>(props:CardViewProps<Row>){return dataCard(props,0);}) as <Row>(props:CardViewProps<Row>)=>ReactNode;
@@ -464,8 +470,9 @@ const ClockedDataCard=memo(function ClockedDataCard<Row>(props:CardViewProps<Row
  * carries the state. Exported for tests.
  */
 export function DataCards<Row>({columns,rows,rowKey,label,onOpen,openLabel,entranceId,highlightKey,leavingKeys,selection,rowClock}:Pick<DataTableProps<Row>,'columns'|'rows'|'rowKey'|'label'|'onOpen'|'openLabel'|'entranceId'|'highlightKey'|'leavingKeys'|'selection'|'rowClock'>){
- // Row actions keep working on a phone: every sdx-col-actions column sits at the end of the title line, whatever card says.
- const layout=useMemo<CardLayout<Row>>(()=>{const primary=primaryOf(columns);return {primary,actions:columns.filter(column=>column!==primary&&isActionsColumn(column)),facts:columns.filter(column=>column!==primary&&!isActionsColumn(column)&&column.card!==false)};},[columns]);
+ // Row actions keep working on a phone: every sdx-col-actions column sits at the end of the title line, or with
+ // cardFoot on its own line below the facts, whatever card says.
+ const layout=useMemo<CardLayout<Row>>(()=>{const primary=primaryOf(columns);return {primary,actions:columns.filter(column=>column!==primary&&isActionsColumn(column)&&!column.cardFoot),facts:columns.filter(column=>column!==primary&&!isActionsColumn(column)&&column.card!==false),foot:columns.filter(column=>column!==primary&&isActionsColumn(column)&&column.cardFoot)};},[columns]);
  const handlers=useRowHandlers(onOpen,selection,undefined),first=firstHighlight(rows,rowKey,highlightKey);
  const Card=rowClock?ClockedDataCard:DataCard;
  const items=rows.map(row=>{const key=rowKey(row);return <Card key={key} row={row} layout={layout} handlers={handlers} openable={!!onOpen} rowClock={rowClock} {...rowPropsOf(row,key,{openLabel,highlightKey,first,selection,leavingKeys})}/>;});
