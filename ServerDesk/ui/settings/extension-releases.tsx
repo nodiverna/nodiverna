@@ -1,26 +1,30 @@
 'use client';
 // Settings → Extensions (#settings/extensions, Owners only, docs/extensions.md "Settings page"): the imported
-// extension releases (GET /api/plugins, docs/agent-plugins.md) and their rollout to pilot devices. "Roll out" opens a
+// extension releases (GET /api/plugins, docs/agent-plugins.md) with one row menu each: their rollout to pilot devices,
+// and "Delete…" through the shared flow of useReleaseDelete, with the number of devices that have the version. "Roll out…" opens a
 // drawer with the devices that run an older version of the extension; the rollout confirms and queues one
 // plugin-install job per device (POST /api/plugins deploy, at most 20 devices) on the live MFA login session; the MFA
 // dialog opens only when it lapsed. Importing happens through the release source on Agent releases; nothing here
-// imports, so the page has no header primary. The page shows the real releases also with sample devices; only Roll
-// out stays blocked then, because its targets would be sample devices. The scope tab Extensions reuses the drawer,
+// imports, so the page has no header primary. The page shows and deletes the real releases also with sample devices; only Roll
+// out stays blocked then, because its targets would be sample devices, and the question names no device count. The scope tab Extensions reuses the drawer,
 // the candidates, the blocked reason and the confirmation (ui/devices/extensions/extensions-tab.tsx).
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Package,Puzzle,Server as ServerIcon,Upload} from 'lucide-react';
 import type {Viewer} from '@/lib/types';
 import {agentMeetsMinimum,comparePluginVersions,snapshotPlugin,PLUGIN_HOST,type PluginReleaseSummary} from '@/lib/plugin-catalog';
 import {isDevVersion} from '@/lib/agent-update-state';
+import {ReleaseDeleteDialog} from '@/ui/settings/release-delete-dialog';
 import {DevBuildTag} from '@/ui/settings/release-source';
+import {deleteMenuEntry,useReleaseDelete,type ReleaseDeletion} from '@/ui/settings/use-release-delete';
 import '@/ui/settings/release-management.css';
 import type {PluginReleaseEntry} from '@/lib/server/extensions/plugin-releases';
 import {consoleRouteHash} from '@/lib/console-route';
 import {api,message,permitted,type Device} from '@/ui/base/api';
 import type {Confirmation} from '@/ui/base/confirmation';
 import {frameHeader,useFrameRefresh,type PageFrame} from '@/ui/shell/page-frame';
-import {Btn,Card,Drawer,DrawerCancel,IconTile,PickCheckRow,PickList,SettingsPage,exactTime,relativeTime} from '@/ui/kit/kit';
+import {Btn,Card,Drawer,DrawerCancel,IconTile,Menu,PickCheckRow,PickList,SettingsPage,exactTime,relativeTime,type MenuEntry} from '@/ui/kit/kit';
 import {DataTable,type DataColumn} from '@/ui/kit/data-table';
+import {useKeptFocus} from '@/ui/kit/use-kept-focus';
 import {extensionName,pluginCopyKey,targetIcon} from '@/ui/devices/extensions/device-extensions';
 import {useLocale,useT,type Translate} from '@/ui/base/locale';
 import {useClockNow} from '@/ui/base/clock-store';
@@ -82,16 +86,36 @@ export function ExtensionRollout({release,devices,viewer,onClose,onConfirm}:{rel
   onSubmit={ids=>{const chosen=candidates.filter(server=>ids.includes(server.id));onClose();onConfirm(rolloutConfirmation(release,chosen,t));}}/>;
 }
 
-/** The release table: Extension, Version (with the "Dev build" tag of a dev build), Minimum agent, Installed on, Imported and the Roll out button per row. */
-export function ExtensionReleasesTable({releases,servers,viewer,demo,now,onRollOut}:{releases:readonly PluginReleaseEntry[];servers:readonly Device[];viewer:Viewer;demo:boolean;now:number;onRollOut:(release:PluginReleaseEntry)=>void}){
+/** How many devices have exactly this version of the extension. */
+const installedOn=(release:Pick<PluginReleaseSummary,'name'|'version'>,servers:readonly Device[])=>servers.filter(server=>snapshotPlugin(server.snapshot,release.name)?.version===release.version).length;
+
+/** What the delete question names: the extension with its version and, except with sample devices, the devices that have it. */
+export function extensionDeletion(release:Pick<PluginReleaseEntry,'id'|'name'|'target'|'version'>,servers:readonly Device[],demo:boolean,t:Translate):ReleaseDeletion{
+ return {kind:'plugin',releaseId:release.id,label:`${extensionName(release.target,t)} ${release.version}`,
+  ...(demo?{}:{lines:[{label:t('extensions.releases.col.installed'),value:t('extensions.releases.installedCount',{count:installedOn(release,servers)})}]})};
+}
+
+type ReleaseActions={busy:boolean;onRollOut:(release:PluginReleaseEntry)=>void;onDelete:(release:PluginReleaseEntry)=>void};
+/** The row menu of an extension release: Roll out…, then Delete… after a separator. */
+export function extensionReleaseMenu(release:PluginReleaseEntry,{servers,viewer,demo,busy,t,onRollOut,onDelete}:ReleaseActions&{servers:readonly Device[];viewer:Viewer;demo:boolean;t:Translate}):MenuEntry[]{
+ return [
+  {id:'rollOut',label:t('extensions.releases.menuRollOut'),icon:Upload,blocked:rolloutBlockedReason(release,servers,viewer,demo,t),onSelect:()=>onRollOut(release)},
+  {id:'separator',separator:true},
+  deleteMenuEntry({kind:'plugin',deleteBlocked:release.deleteBlocked,busy,t,onDelete:()=>onDelete(release)}),
+ ];
+}
+
+/** The release table: Extension, Version (with the "Dev build" tag of a dev build), Minimum agent, Installed on, Imported and the row menu. */
+export function ExtensionReleasesTable({releases,servers,viewer,demo,now,busy,onRollOut,onDelete}:ReleaseActions&{releases:readonly PluginReleaseEntry[];servers:readonly Device[];viewer:Viewer;demo:boolean;now:number}){
  const t=useT(),[locale]=useLocale();
  const columns:DataColumn<PluginReleaseEntry>[]=[
   {id:'extension',label:t('extensions.releases.col.extension'),primary:true,cell:release=><span className="sdx-extension-name"><IconTile icon={targetIcon(release.target)} tone="accent"/><span><strong>{extensionName(release.target,t)}</strong><small className="mono">{release.name}</small></span></span>},
   {id:'version',label:t('extensions.releases.col.version'),cell:release=><span className="sdx-release-version"><span className="mono">{release.version}</span>{release.dev&&<DevBuildTag/>}</span>},
   {id:'minAgent',label:t('extensions.releases.col.minAgent'),mono:true,cell:release=>release.minAgentVersion},
-  {id:'installed',label:t('extensions.releases.col.installed'),cell:release=>t('extensions.releases.installedCount',{count:servers.filter(server=>snapshotPlugin(server.snapshot,release.name)?.version===release.version).length})},
+  {id:'installed',label:t('extensions.releases.col.installed'),cell:release=>t('extensions.releases.installedCount',{count:installedOn(release,servers)})},
   {id:'imported',label:t('extensions.releases.col.imported'),cell:release=><span title={exactTime(release.createdAt,locale)}>{relativeTime(release.createdAt,now,locale)}</span>},
-  {id:'rollOut',label:t('extensions.releases.rollOut'),hideLabel:true,className:'sdx-col-actions',align:'end',cell:release=><Btn size="sm" icon={Upload} blocked={rolloutBlockedReason(release,servers,viewer,demo,t)} onClick={()=>onRollOut(release)}>{t('extensions.releases.rollOut')}</Btn>},
+  {id:'actions',label:t('fleet.col.actions'),hideLabel:true,className:'sdx-col-actions',align:'end',cell:release=><Menu label={t('releases.actionsFor',{version:`${extensionName(release.target,t)} ${release.version}`})}
+   entries={extensionReleaseMenu(release,{servers,viewer,demo,busy,t,onRollOut,onDelete})}/>},
  ];
  return <DataTable<PluginReleaseEntry> columns={columns} rows={releases} rowKey={release=>release.id} label={t('extensions.releases.title')} variant="flush" cards entranceId="extension-releases"
   empty={{icon:Puzzle,title:t('extensions.releases.empty'),children:t('extensions.releases.emptyHint'),
@@ -117,14 +141,17 @@ export default function ExtensionsPage({servers,viewer,demo,now:pinnedNow,onConf
  },[locale]);
  useEffect(()=>{queueMicrotask(load);},[load,viewer.id]);
  useFrameRefresh(frame,load);
+ const removal=useReleaseDelete({reload:load,onDeleted:id=>setRollout(current=>current===id?null:current)}),focusHome=useKeptFocus();
  const selected=releases?.find(release=>release.id===rollout)??null;
- const wide=releases&&<Card title={t('extensions.releases.title')} icon={Puzzle} iconTone="accent" meta={t('extensions.releases.meta')} className="sdx-extension-releases" flush>
-  <ExtensionReleasesTable releases={releases} servers={servers} viewer={viewer} demo={demo} now={now} onRollOut={release=>setRollout(release.id)}/>
- </Card>;
+ const wide=releases&&<div className="sdx-release-tables" data-focus-section=""><Card title={t('extensions.releases.title')} icon={Puzzle} iconTone="accent" meta={t('extensions.releases.meta')} className="sdx-extension-releases" focusTarget flush>
+  <ExtensionReleasesTable releases={releases} servers={servers} viewer={viewer} demo={demo} now={now} busy={removal.busy} onRollOut={release=>setRollout(release.id)}
+   onDelete={release=>removal.ask(extensionDeletion(release,servers,demo,t))}/>
+ </Card></div>;
  return <>
   {frameHeader(frame)}
   <SettingsPage className="sdx-extensions-page" label={t('nav.settings.extensions')} loading={!releases&&!error}
    loadError={error?`${t('extensions.releases.loadFailed')}${releases?' '+t('notifications.staleData'):''}`:undefined} onRetry={load} retrying={loading} wide={wide}/>
   {selected&&<ExtensionRollout release={selected} devices={servers} viewer={viewer} onClose={()=>setRollout(null)} onConfirm={onConfirm}/>}
+  <ReleaseDeleteDialog flow={removal} body="extensions.releases.deleteBody" closeFocusTo={focusHome}/>
  </>;
 }

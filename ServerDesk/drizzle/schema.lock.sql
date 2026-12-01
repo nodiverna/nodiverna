@@ -102,7 +102,7 @@ CREATE TABLE "agent_release_states" (
  "updated_at" bigint NOT NULL,
  "updated_by" text NOT NULL,
  CONSTRAINT "agent_release_states_pkey" PRIMARY KEY (release_id),
- CONSTRAINT "agent_release_states_state_check" CHECK ((state = ANY (ARRAY['disabled'::text, 'deleted'::text])))
+ CONSTRAINT "agent_release_states_state_check" CHECK ((state = 'disabled'::text))
 );
 
 CREATE TABLE "agent_releases" (
@@ -1324,6 +1324,17 @@ CREATE TABLE "rdp_sessions" (
  CONSTRAINT "rdp_session_state" CHECK ((state = ANY (ARRAY['opening'::text, 'open'::text, 'closed'::text, 'error'::text]))),
  CONSTRAINT "rdp_sessions_pkey" PRIMARY KEY (id),
  CONSTRAINT "rdp_sessions_server_id_servers_id_fk" FOREIGN KEY (server_id) REFERENCES servers(id)
+);
+
+CREATE TABLE "release_deletions" (
+ "tag" text NOT NULL,
+ "kind" text NOT NULL,
+ "version" text NOT NULL,
+ "deleted_at" bigint NOT NULL,
+ "deleted_by" text NOT NULL,
+ "reimport_requested_at" bigint,
+ CONSTRAINT "release_deletions_kind_check" CHECK ((kind = ANY (ARRAY['agent'::text, 'plugin'::text]))),
+ CONSTRAINT "release_deletions_pkey" PRIMARY KEY (tag)
 );
 
 CREATE TABLE "removed_customers" (

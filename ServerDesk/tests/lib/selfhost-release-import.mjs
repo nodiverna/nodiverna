@@ -5,6 +5,13 @@
 // sign-in: no request carries an Authorization header, a rate-limited answer
 // gives rateLimited and stops the downloads of the check, and the next check
 // tries again. rewrap-secrets and import-release know no release token.
+// Deleted releases: checks skip the tag before any download (also after its
+// assets changed and when it is deleted during the check), an import request
+// imports it outside the newest three and ends with every permanent failure
+// and releaseMissing, a temporary failure keeps it, and a folder import is
+// always deliberate. The change of the publisher key: a stored release of the
+// old key stays in the Owner's list whatever its import row says, and after its
+// delete the release of the new key with the same version is imported.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
@@ -23,6 +30,7 @@ import { createStorage } from '../../runtime/storage.mjs';
 import { importRelease, rewrapSecrets } from '../../scripts/selfhost.mjs';
 import { sourceDatabase, sourceLoader } from '../support/source-database.mjs';
 import { HttpError } from '../support/http-error.mjs';
+import { releaseDeleter } from '../support/release-deletion.mjs';
 import { testDatabase } from '../support/postgres.mjs';
 import { serverDeskRoot } from '../support/paths.mjs';
 
@@ -107,7 +115,7 @@ async function fixture(run) {
 }
 
 // The catalog and the download route with the test publisher and this storage.
-function libraries(storage) {
+function libraries(storage, key = publicKeyPem) {
   const load = sourceLoader();
   const server = {
     HttpError, now: () => Date.now(), config: key => key === 'SITE_ORIGIN' ? origin : '',
@@ -115,10 +123,10 @@ function libraries(storage) {
   };
   const imports = {
     // JSON modules as the transpiled default import reads them.
-    '../context': server,'./context':server, '@/lib/server/context': server, '../../release-publisher.json': { default: { publicKey: publicKeyPem } },
+    '../context': server,'./context':server, '@/lib/server/context': server, '../../release-publisher.json': { default: { publicKey: key } },
     'cloudflare:workers': { env: { BUCKET: storage } },
   };
-  return { releases: load('lib/server/agent/releases.ts', imports), route: load('app/downloads/[file]/route.ts', imports) };
+  return { remove: releaseDeleter(load, imports), releases: load('lib/server/agent/releases.ts', imports), route: load('app/downloads/[file]/route.ts', imports), source: load('lib/server/agent/release-source.ts', imports) };
 }
 
 test('only published agent-vX.Y.Z releases count, the 3 highest, with exact URLs and headers and no other host', () => fixture(async ({ check, importRow, count }) => {
@@ -265,11 +273,9 @@ test('an import stores chunks under their hashes, writes the rows in one go and 
   }
   const unknown = await get('ServerDesk-Agent-9.9.9-win-x64.exe');
   assert.deepEqual([unknown.status, (await unknown.json()).messageKey], [404, 'apiError.download.fileNotFound']);
-  // A disabled release still serves dispatched updates; a deleted one does not.
+  // A disabled release still serves dispatched updates.
   await database.exec(sql`INSERT INTO agent_release_states VALUES(${release.record.id},'disabled',1,'owner')`);
   assert.equal((await get(names.zip)).status, 200);
-  await database.exec(sql`UPDATE agent_release_states SET state='deleted' WHERE release_id=${release.record.id}`);
-  assert.equal((await get(names.zip)).status, 404);
   await database.exec(sql`DELETE FROM agent_release_states`);
   // A changed chunk of the same length aborts the response.
   const corrupt = Buffer.from(release.files.zip);
@@ -408,14 +414,12 @@ test('a changed byte or a part that is not its slice gives hashMismatch and no r
   assert.deepEqual([await count('agent_releases'), await count('agent_release_files'), await count('audit')], [0, 0, 0]);
 }));
 
-test('the same id and bytes are present (a deleted release stays deleted); version and path conflicts fail before any download', () => fixture(async ({ database, check, importRow, count }) => {
+test('the same id and bytes are present; version and path conflicts fail before any download', () => fixture(async ({ database, check, importRow, count }) => {
   const known = buildRelease('4.12.4');
   await database.exec(sql`INSERT INTO agent_releases(id,version,manifest,signature,sha256,size,created_at) VALUES(${known.record.id},${known.version},${known.record.manifest},${known.record.signature},${known.record.sha256},${known.record.size},5)`);
-  await database.exec(sql`INSERT INTO agent_release_states VALUES(${known.record.id},'deleted',1,'owner')`);
   let gh = serve(known);
   assert.deepEqual(await check(gh), { status: 'ok', imported: 0, present: 1, failed: 0, removedChunks: 0 });
   assert.deepEqual([(await importRow(known.tag)).status, (await importRow(known.tag)).release_id], ['present', known.record.id]);
-  assert.equal((await database.one(sql`SELECT state FROM agent_release_states WHERE release_id=${known.record.id}`)).state, 'deleted', 'a deleted release stays deleted');
   assert.equal(gh.calls.filter(call => call.url === objectUrl(known.ids.zip) || call.url === objectUrl(known.ids.exe)).length, 0, 'nothing is downloaded');
   // The same id with other bytes, another id with this version: versionConflict.
   const sameId = buildRelease('4.12.5', { id: known.record.id }), sameVersion = buildRelease('4.12.4');
@@ -436,11 +440,12 @@ test('the same id and bytes are present (a deleted release stays deleted); versi
   assert.equal((await importRow(other.tag)).reason, 'pathConflict');
   assert.equal(gh.calls.filter(call => call.url === objectUrl(other.ids.zip)).length, 0, 'no download after a path conflict');
   assert.equal(await count('agent_release_files'), 1);
-  // The same path with the same content is shared; a path of a deleted release is free.
+  // The same path with the same content is shared; the path of a deleted release is free.
   const shared = buildRelease('4.12.9');
   await database.exec(sql`INSERT INTO agent_release_files(release_id,path,size,sha256,chunks) VALUES(${'other-' + other.record.id},${`/downloads/${shared.names.zip}`},${shared.files.zip.length},${shared.record.sha256},'[]')`);
   assert.equal((await check(serve(shared))).imported, 1, 'an equal file under the same path is no conflict');
-  await database.exec(sql`INSERT INTO agent_release_states VALUES(${'other-' + other.record.id},'deleted',1,'owner')`);
+  await database.exec(sql`DELETE FROM agent_release_files WHERE release_id=${'other-' + other.record.id}`);
+  await database.exec(sql`DELETE FROM agent_releases WHERE id=${'other-' + other.record.id}`);
   await database.exec(sql`DELETE FROM agent_release_imports WHERE tag=${other.tag}`);
   assert.equal((await check(serve(other))).imported, 1, 'the path of a deleted release is free');
 }));
@@ -622,20 +627,18 @@ function aged(storage, uploadedAt, { pageSize = 2, failList, failDelete } = {}) 
   };
 }
 
-test('each check deletes only chunks that no release which is not deleted references and that are older than 24 hours, page by page', () => fixture(async ({ database, storage, check, clock, tick }) => {
+test('each check deletes only chunks that no file row references and that are older than 24 hours, page by page', () => fixture(async ({ database, storage, check, clock, tick }) => {
   const release = buildRelease('4.12.1');
   assert.equal((await check(serve(release))).imported, 1);
   const chunk = text => { const bytes = Buffer.from(text); return { bytes, key: releaseChunkKey(hash(bytes)), sha256: hash(bytes), size: bytes.length }; };
   const orphanOld = chunk('orphan old'), orphanYoung = chunk('orphan young'), shared = chunk('shared with a deleted release'), deletedOnly = chunk('only a deleted release');
   for (const item of [orphanOld, orphanYoung, shared, deletedOnly]) await storage.put(item.key, item.bytes);
   await storage.put('transfers/unrelated', Buffer.from('not a chunk'));
-  // Release B (active) and C (deleted) share one chunk; C has one of its own.
+  // Release B and the deleted release C shared one chunk; C had one of its own. A delete removes the file rows of C.
   const row = (id, version) => database.exec(sql`INSERT INTO agent_releases(id,version,manifest,signature,sha256,size,created_at) VALUES(${id},${version},'{}','c2ln',${'a'.repeat(64)},1,1)`);
-  await row('release-b', '4.0.1'); await row('release-c', '4.0.2');
-  await database.exec(sql`INSERT INTO agent_release_states VALUES('release-c','deleted',1,'owner')`);
+  await row('release-b', '4.0.1');
   const file = (id, name, items) => database.exec(sql`INSERT INTO agent_release_files(release_id,path,size,sha256,chunks) VALUES(${id},${name},${items.reduce((n, item) => n + item.size, 0)},${'b'.repeat(64)},${JSON.stringify(items.map(({ sha256, size }) => ({ sha256, size })))})`);
   await file('release-b', '/downloads/b.exe', [shared]);
-  await file('release-c', '/downloads/c.exe', [shared, deletedOnly]);
   const day = 24 * 60 * 60_000, now = clock(), imported = (await database.query(sql`SELECT chunks FROM agent_release_files WHERE release_id=${release.record.id}`)).flatMap(item => JSON.parse(item.chunks)).map(item => releaseChunkKey(item.sha256));
   const uploadedAt = new Map([[orphanOld.key, now - day - 1], [orphanYoung.key, now - 60 * 60_000], [shared.key, now - 3 * day], [deletedOnly.key, now - 2 * day], ['transfers/unrelated', now - 9 * day], ...imported.map(key => [key, now - 5 * day])]);
   const paged = aged(storage, uploadedAt);
@@ -723,3 +726,253 @@ test('import-release takes a dev agent folder and a dev plugin folder whatever t
   await writeFile(path.join(bad, 'ServerDesk-Agent-4.12.8-dev.ABC1234-release.json'), '{}');
   await assert.rejects(importRelease(database, { directory: bad, storage, publicKeyPem }), { message: `The folder ${bad} has no ServerDesk-Agent-X.Y.Z-release.json and no ServerDesk-Plugin-<name>-X.Y.Z-release.json.` });
 }));
+
+// ---- Deleted releases -----------------------------------------------------------------
+const deletions = database => database.query(sql`SELECT tag,kind,version,reimport_requested_at IS NOT NULL AS requested FROM release_deletions ORDER BY tag`);
+/** Marks the record as Import again does (lib/server/agent/release-source.ts requestReleaseImport). */
+const request = (database, tag, at = 1) => database.exec(sql`UPDATE release_deletions SET reimport_requested_at=${at} WHERE tag=${tag}`);
+/** A release folder as import-release reads it. */
+async function writeFolder(directory, name, release, files = release.files) {
+  const folder = path.join(directory, name);
+  await mkdir(folder);
+  for (const kind of kinds) await writeFile(path.join(folder, release.names[kind]), files[kind]);
+  return folder;
+}
+/** Stores a newer release, which is the latest one: the latest release cannot be deleted. */
+async function keepLatest({ database, storage, directory }) {
+  await importRelease(database, { directory: await writeFolder(directory, 'latest', buildRelease('4.99.0')), storage, publicKeyPem });
+}
+const reason = async (importRow, tag) => { const row = await importRow(tag); return row && [row.status, row.reason]; };
+
+test('the first, the daily and a requested check skip a deleted tag before any download, also with changed assets, and take no older release instead', () => fixture(async ({ database, storage, check, importRow, count, tick }) => {
+  const { remove } = libraries(storage);
+  const releases = ['4.12.4', '4.12.3', '4.12.2', '4.12.1'].map(version => buildRelease(version));
+  const gh = serve(...releases);
+  // A new portal that never checked: the record alone skips the tag.
+  await database.exec(sql`INSERT INTO release_deletions(tag,kind,version,deleted_at,deleted_by) VALUES('agent-v4.12.4','agent','4.12.4',1,'owner')`);
+  assert.deepEqual(await check(gh, { trigger: 'request' }), { status: 'ok', imported: 2, present: 0, failed: 0, removedChunks: 0 }, 'the first check on a new portal');
+  assert.deepEqual([await count('agent_releases'), await importRow('agent-v4.12.4'), await importRow('agent-v4.12.1')], [2, null, null], '4.12.1 does not take the place of the skipped 4.12.4');
+  const target = releases[2];
+  await remove('agent', target.record.id);
+  assert.deepEqual([await importRow(target.tag), (await deletions(database)).map(row => row.tag)], [null, ['agent-v4.12.2', 'agent-v4.12.4']], 'the delete removes the import row and writes a record');
+  const audits = await count('audit');
+  for (const trigger of ['maintenance', 'request']) {
+    for (const updatedAt of ['2026-11-01T00:00:00Z', '2026-11-09T00:00:00Z']) {
+      tick();
+      if (trigger === 'request') await database.exec(sql`UPDATE agent_release_source SET requested_at=last_started_at+1`);
+      const changed = github({ releases, list: releases.map(release => listed(release, release === target || release === releases[0] ? { updatedAt } : {})) });
+      assert.deepEqual(await check(changed, { trigger }), { status: 'ok', imported: 0, present: 1, failed: 0, removedChunks: 0 }, `${trigger} ${updatedAt}: the counts ignore the skipped tags`);
+      assert.equal(changed.assetCalls(), 0, `${trigger} ${updatedAt}: no asset request`);
+    }
+  }
+  assert.deepEqual([await importRow(target.tag), await count('agent_releases'), await count('audit'), await importRow('agent-v4.12.1')], [null, 1, audits, null], 'no import row, no release, no audit row, no older release');
+}));
+
+test('a release deleted during a check stays deleted: no release, import or audit row, for an import, a present release and a failure', () => fixture(async ({ database, storage, directory, check, importRow, count, tick }) => {
+  const { remove } = libraries(storage);
+  await keepLatest({ database, storage, directory });
+  await database.exec(sql`DELETE FROM audit`);
+  const release = buildRelease('4.12.1'), folder = await writeFolder(directory, 'release', release);
+  // During the download of the EXE a folder import stores the release and the Owner deletes it.
+  const during = (gh, kind, hook) => {
+    let done = false;
+    return { ...gh, fetch: async (url, init) => { if (!done && url === releaseAssetUrl(release.ids[kind])) { done = true; await hook(); } return gh.fetch(url, init); } };
+  };
+  const importAndDelete = async () => {
+    await importRelease(database, { directory: folder, storage, publicKeyPem });
+    await remove('agent', release.record.id);
+  };
+  assert.deepEqual(await check(during(serve(release), 'exe', importAndDelete)), { status: 'ok', imported: 0, present: 0, failed: 0, removedChunks: 0 });
+  assert.deepEqual([await count('agent_releases'), await count('agent_release_files'), await importRow(release.tag), (await deletions(database)).map(row => [row.tag, row.requested])], [1, 2, null, [[release.tag, false]]], 'only the latest release is stored');
+  assert.deepEqual((await database.query(sql`SELECT action FROM audit ORDER BY id`)).map(row => row.action), ['Agent release imported from a folder', 'Agentrelease gelöscht'], 'the check wrote no audit row');
+
+  // The release is stored, its assets changed: the delete lands between the record and the present row, then before a failed row.
+  for (const [label, bytes] of [['present', {}], ['failed', { [release.ids.signature]: Buffer.from('broken') }]]) {
+    tick();
+    await importRelease(database, { directory: folder, storage, publicKeyPem });
+    const gh = github({ releases: [release], list: [listed(release, { updatedAt: '2026-11-08T00:00:00Z' })], bytes });
+    assert.deepEqual(await check(during(gh, 'signature', () => remove('agent', release.record.id))), { status: 'ok', imported: 0, present: 0, failed: 0, removedChunks: 0 }, label);
+    assert.deepEqual([await count('agent_releases'), await importRow(release.tag), (await deletions(database)).length], [1, null, 1], label);
+  }
+}));
+
+test('an import request imports a tag outside the newest three once, keeps the other tags skipped and removes the record in the import transaction', () => fixture(async ({ database, storage, check, importRow, count, clock, tick }) => {
+  const { releases: catalog, remove } = libraries(storage);
+  const old = buildRelease('4.8.0'), list = [...['4.12.3', '4.12.2', '4.12.1', '4.9.0'].map(version => buildRelease(version)), old];
+  assert.equal((await check(serve(old))).imported, 1);
+  const first = Number((await database.one(sql`SELECT created_at FROM agent_releases WHERE id=${old.record.id}`)).created_at);
+  assert.equal((await check(serve(...list))).imported, 3);
+  await database.exec(sql`INSERT INTO agent_release_states VALUES(${old.record.id},'disabled',1,'owner')`);
+  await remove('agent', old.record.id);
+  await remove('agent', list[1].record.id);
+  await request(database, old.tag);
+  tick(60_000);
+  const gh = serve(...list), started = clock();
+  assert.deepEqual(await check(gh), { status: 'ok', imported: 1, present: 2, failed: 0, removedChunks: 0 }, 'the daily check takes the request too');
+  assert.deepEqual((await catalog.releases()).map(item => [item.version, item.active]), [['4.12.3', true], ['4.12.1', true], ['4.8.0', true]], 'back as active; 4.12.2 stays deleted and 4.9.0 is no candidate');
+  assert.ok(Number((await database.one(sql`SELECT created_at FROM agent_releases WHERE id=${old.record.id}`)).created_at) >= started && started > first, 'a new import time');
+  assert.deepEqual([await reason(importRow, old.tag), (await deletions(database)).map(row => row.tag)], [['imported', null], [list[1].tag]]);
+  assert.equal(Number((await database.one(sql`SELECT count(*) AS n FROM audit WHERE action='Agent release imported from GitHub' AND target='4.8.0'`)).n), 2, 'the existing import audit row again');
+  assert.equal(await count('jobs'), 0, 'no device is updated');
+  // A requested tag that is also among the newest three is downloaded once.
+  await request(database, list[1].tag);
+  const twice = serve(...list);
+  assert.equal((await check(twice)).imported, 1);
+  assert.equal(twice.calls.filter(call => call.url === releaseAssetUrl(list[1].ids.record)).length, 1, 'no tag is imported twice');
+  // A failed insert keeps the record and the request: both belong to one transaction.
+  await remove('agent', list[1].record.id);
+  await request(database, list[1].tag);
+  await database.exec(sql`ALTER TABLE audit RENAME TO audit_away`);
+  await assert.rejects(check(serve(...list)));
+  await database.exec(sql`ALTER TABLE audit_away RENAME TO audit`);
+  assert.deepEqual([(await deletions(database)).map(row => [row.tag, row.requested]), await database.one(sql`SELECT id FROM agent_releases WHERE id=${list[1].record.id}`)], [[[list[1].tag, true]], null], 'a failed audit row rolls back the release and keeps the request');
+}));
+
+test('a permanent failure ends an import request and passes the unchanged-failure skip; a temporary one and a failed list or storage keep it', () => fixture(async ({ database, storage, directory, check, importRow, tick }) => {
+  const { remove } = libraries(storage);
+  await keepLatest({ database, storage, directory });
+  const release = buildRelease('4.12.1');
+  assert.equal((await check(serve(release))).imported, 1);
+  await remove('agent', release.record.id);
+  const state = async () => [(await deletions(database)).map(row => row.requested)[0] ?? null, await reason(importRow, release.tag)];
+  const requested = async gh => { tick(); await request(database, release.tag); return check(gh); };
+  // Temporary: the list, one download and the storage.
+  assert.equal((await requested(github({ list: () => { throw new TypeError('fetch failed'); } }))).status, 'failed');
+  assert.deepEqual(await state(), [true, null], 'a failed list writes no releaseMissing and keeps the request');
+  const limited = github({ releases: [release], list: [listed(release)], routes: { [objectUrl(release.ids.exe)]: () => new Response(null, { status: 429 }) } });
+  assert.equal((await check(limited)).failed, 1);
+  assert.deepEqual(await state(), [true, ['failed', 'rateLimited']]);
+  const full = { ...aged(storage, new Map()), head: async () => null, put: async () => { throw new Error('the storage is full'); } };
+  tick();
+  assert.equal((await check(serve(release), { storage: full })).failed, 1);
+  assert.deepEqual(await state(), [true, ['failed', 'storageFailed']]);
+  // Permanent: the request is cleared, the record stays and the tag is skipped again.
+  const broken = github({ releases: [release], list: [listed(release)], bytes: { [release.ids.zip]: Buffer.from(release.files.zip).fill(1) } });
+  assert.equal((await check(broken)).failed, 1);
+  assert.deepEqual(await state(), [false, ['failed', 'hashMismatch']]);
+  const before = broken.assetCalls();
+  tick();
+  assert.deepEqual([(await check(broken)).failed, broken.assetCalls()], [0, before], 'without a new request the tag is skipped');
+  // A new request tries again although the failure is permanent and the assets did not change.
+  assert.equal((await requested(broken)).failed, 1);
+  assert.ok(broken.assetCalls() > before, 'the unchanged permanent failure is tried again');
+  assert.deepEqual(await state(), [false, ['failed', 'hashMismatch']]);
+  // A draft, a pre-release without a dev tag and a missing tag are no eligible release: releaseMissing.
+  for (const [label, list] of [['not in the list', []], ['a draft', [listed(release, { draft: true })]], ['a pre-release', [listed(release, { prerelease: true })]]]) {
+    const gh = github({ releases: [release], list });
+    assert.deepEqual(await requested(gh), { status: 'ok', imported: 0, present: 0, failed: 1, removedChunks: 0 }, label);
+    assert.deepEqual([await state(), gh.assetCalls()], [[false, ['failed', 'releaseMissing']], 0], label);
+  }
+  assert.ok(releaseImportFailures.includes('releaseMissing') && releaseImport.permanentReleaseFailures.has('releaseMissing'));
+  // Missing files end the request too; then the complete release is imported.
+  assert.equal((await requested(github({ releases: [release], list: [listed(release, { omit: ['exe'] })] }))).failed, 1);
+  assert.deepEqual(await state(), [false, ['failed', 'assetsMissing']]);
+  assert.equal((await requested(serve(release))).imported, 1);
+  assert.deepEqual(await state(), [null, ['imported', null]]);
+}));
+
+test('import-release imports a deleted release and removes its record; a failure keeps it, a stored release is present, and a new build with the deleted version is no conflict', () => fixture(async ({ database, storage, directory, check, importRow }) => {
+  const { remove } = libraries(storage);
+  await keepLatest({ database, storage, directory });
+  const write = (...parts) => writeFolder(directory, ...parts);
+  const release = buildRelease('4.12.1'), folder = await write('release', release);
+  const run = target => importRelease(database, { directory: target, storage, publicKeyPem });
+  assert.deepEqual(await run(folder), { version: '4.12.1', releaseId: release.record.id, status: 'imported' });
+  assert.equal((await run(folder)).status, 'present', 'a stored release is present');
+  await remove('agent', release.record.id);
+  // A failure keeps the record, so a check still skips the tag.
+  const broken = await write('broken', release, { ...release.files, zip: Buffer.from(release.files.zip).fill(1) });
+  await assert.rejects(run(broken), { message: /^Agent 4\.12\.1 was not imported: / });
+  assert.deepEqual([(await deletions(database)).map(row => [row.tag, row.requested]), await reason(importRow, release.tag)], [[[release.tag, false]], ['failed', 'hashMismatch']]);
+  const gh = serve(release);
+  assert.deepEqual([(await check(gh)).imported, gh.assetCalls()], [0, 0]);
+  assert.deepEqual(await run(folder), { version: '4.12.1', releaseId: release.record.id, status: 'imported' });
+  assert.deepEqual([await deletions(database), await reason(importRow, release.tag)], [[], ['imported', null]]);
+  // The same version with other bytes: a conflict while the release is stored, none after its delete.
+  const rebuilt = buildRelease('4.12.1', { zip: Buffer.from('a new zip'), exe: Buffer.from('a new exe') }), next = await write('rebuilt', rebuilt);
+  await assert.rejects(run(next), { message: 'Agent 4.12.1 was not imported: A different release with this version is already imported. Delete it in Settings → Agent releases, then import this version again.' });
+  await remove('agent', release.record.id);
+  assert.deepEqual(await run(next), { version: '4.12.1', releaseId: rebuilt.record.id, status: 'imported' });
+  assert.deepEqual(await deletions(database), []);
+}));
+
+// ---- The change of the publisher key ----------------------------------------------------
+for (const way of ['github', 'folder']) {
+  test(`after a change of the publisher key no import row hides the stored release, and after its delete ${way === 'github' ? 'Import again' : 'a folder import'} brings the release of the new key`, () => fixture(async ({ database, storage, directory, check, importRow, tick }) => {
+    const oldKeyPem = foreign.publicKey.export({ type: 'spki', format: 'pem' });
+    const old = buildRelease('4.22.0', { key: foreign.privateKey, zip: Buffer.from('zip of the old key'), exe: Buffer.from('exe of the old key') });
+    const production = buildRelease('4.22.0'), gh = serve(production), tag = production.tag;
+    const before = libraries(storage, oldKeyPem), { remove, releases, source, route } = libraries(storage);
+    const view = async library => {
+      const { imports, failures, deleted } = await library.releaseSourceView();
+      return {
+        imports: imports.map(row => [row.tag, row.releaseId, row.verified, row.source, row.deleteBlocked]),
+        failures: failures.map(row => [row.tag, row.reason]), deleted: deleted.map(row => [row.tag, row.reimportRequested]),
+      };
+    };
+    const failed = key => [[tag, `serverMessage.releaseImport.${key}`]];
+    const hidden = [[tag, old.record.id, false, null, null]];
+    const checkNow = async (github, options) => { tick(); await database.exec(sql`UPDATE agent_release_source SET requested_at=last_started_at+1`); return check(github, options); };
+
+    // The old key: imported from a folder; the GitHub release of the new key fails with signatureInvalid.
+    await importRelease(database, { directory: await writeFolder(directory, 'old', old), storage, publicKeyPem: oldKeyPem });
+    assert.deepEqual(await view(before.source), { imports: [[tag, old.record.id, true, 'folder', 'latest']], failures: [], deleted: [] });
+    assert.equal((await check(gh, { publicKeyPem: oldKeyPem })).failed, 1);
+    assert.deepEqual(await view(before.source), { imports: [[tag, old.record.id, true, null, 'latest']], failures: failed('signatureInvalid'), deleted: [] });
+
+    // The new key: the catalog refuses the stored release. The daily check keeps the unchanged failure, Check now tries again.
+    assert.deepEqual([await releases.releases(), await releases.latestRelease()], [[], null]);
+    assert.deepEqual(await view(source), { imports: hidden, failures: failed('signatureInvalid'), deleted: [] });
+    tick();
+    const asked = gh.assetCalls();
+    assert.deepEqual([(await check(gh)).failed, gh.assetCalls()], [1, asked]);
+    assert.equal((await checkNow(gh)).failed, 1);
+    const conflict = await importRow(tag);
+    assert.deepEqual([conflict.reason, conflict.release_id], ['versionConflict', null], 'the failed row has no release id');
+    assert.deepEqual(await view(source), { imports: hidden, failures: failed('versionConflict'), deleted: [] });
+
+    // A temporary failure and a failed folder import replace the row again.
+    const limited = github({ releases: [production], list: [listed(production)], routes: { [objectUrl(production.ids.record)]: () => new Response(null, { status: 429 }) } });
+    assert.equal((await checkNow(limited)).failed, 1);
+    assert.deepEqual(await view(source), { imports: hidden, failures: failed('rateLimited'), deleted: [] });
+    await assert.rejects(importRelease(database, { directory: await writeFolder(directory, 'again', old), storage, publicKeyPem }), /signature does not match/);
+    assert.deepEqual(await view(source), { imports: hidden, failures: failed('signatureInvalid'), deleted: [] });
+
+    // A check is still running while the Owner deletes the release: its later failure writes nothing.
+    tick();
+    const late = { ...limited, fetch: async (url, init) => {
+      if (url === releaseAssetUrl(production.ids.record) && !(await deletions(database)).length) await remove('agent', old.record.id);
+      return limited.fetch(url, init);
+    } };
+    assert.deepEqual(await checkNow(late), { status: 'ok', imported: 0, present: 0, failed: 0, removedChunks: 0 });
+    assert.deepEqual(await view(source), { imports: [], failures: [], deleted: [[tag, false]] }, 'the release and the failed row of its tag are gone');
+    // The next checks skip the tag.
+    const skippedFrom = gh.assetCalls();
+    assert.deepEqual([(await checkNow(gh)).failed, gh.assetCalls()], [0, skippedFrom]);
+
+    // A failed Import again does not bring the old release back.
+    await request(database, tag);
+    const forged = buildRelease('4.22.0', { key: foreign.privateKey });
+    assert.equal((await checkNow(serve(forged))).failed, 1);
+    assert.deepEqual(await view(source), { imports: [], failures: failed('signatureInvalid'), deleted: [[tag, false]] });
+
+    if (way === 'github') {
+      // The production release with the fingerprint of an earlier failed check.
+      await database.exec(sql`UPDATE agent_release_imports SET fingerprint=${conflict.fingerprint},reason='versionConflict' WHERE tag=${tag}`);
+      await request(database, tag);
+      tick();
+      assert.equal((await check(gh)).imported, 1, 'unchanged assets, a permanent failure: the request still imports it');
+    } else {
+      assert.deepEqual(await importRelease(database, { directory: await writeFolder(directory, 'new', production), storage, publicKeyPem }), { version: '4.22.0', releaseId: production.record.id, status: 'imported' });
+    }
+    assert.deepEqual(await view(source), { imports: [[tag, production.record.id, true, way, 'latest']], failures: [], deleted: [] });
+    const [listedRelease, ...others] = await releases.releases();
+    assert.deepEqual([others, listedRelease.id, listedRelease.manifest, listedRelease.signature, listedRelease.active], [[], production.record.id, production.record.manifest, production.record.signature, true]);
+    assert.notDeepEqual([production.record.id, production.record.signature], [old.record.id, old.record.signature]);
+    for (const kind of ['zip', 'exe']) {
+      assert.equal(production.names[kind], old.names[kind], 'the same path as the old release');
+      const response = await route.GET(new Request(`${origin}/downloads/${production.names[kind]}`), { params: Promise.resolve({ file: production.names[kind] }) });
+      assert.ok(Buffer.from(await response.arrayBuffer()).equals(production.files[kind]), `${kind}: the new bytes`);
+    }
+  }));
+}

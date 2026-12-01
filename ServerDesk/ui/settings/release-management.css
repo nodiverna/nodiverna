@@ -1,4 +1,4 @@
-/* Settings → Agent releases (ui/settings/agent-releases-page.tsx, ui/settings/release-source.tsx,
+/* Settings → Agent releases and Extensions (ui/settings/agent-releases-page.tsx, ui/settings/release-source.tsx,
    ui/settings/extension-releases.tsx). Tokens and the 4px grid only; motion uses the shared
    keyframes of ui/styles/motion.css. */
 .sdx-release-source { animation: sdx-rise var(--sd-dur) var(--sd-ease-out) backwards; }
@@ -10,13 +10,14 @@
 .sdx-release-source-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--sd-muted); font-size: 12.5px; }
 .sdx-release-source-note svg { flex: none; margin-top: 4px; }
 .sdx-release-source-heading { margin: 0; padding: 8px; color: var(--sd-muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-.sdx-release-result { display: inline-flex; align-items: center; gap: 8px; }
-.sdx-release-result strong { display: block; font-weight: 600; }
-.sdx-release-result small { display: block; color: var(--sd-muted); font-size: 12px; }
-.sdx-release-extension { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* A release row: the icon tile, then the version or tag and its tags. A long tag breaks inside its cell. */
+.sdx-release-name { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.sdx-release-source-warning { padding: 0 16px 16px; }
+.sdx-release-source-deleted { padding: 16px; }
 /* The full-width table below the settings column. */
 .sdx-release-tables { display: grid; gap: 16px; min-width: 0; }
-.sdx-release-version { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sdx-release-version { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.sdx-release-version > .mono { min-width: 0; overflow-wrap: anywhere; }
 /* The release drawer: facts, the changelog sections and the SHA-256. */
 .sdx-release-details { display: grid; gap: 24px; }
 .sdx-release-signed { display: inline-flex; align-items: center; gap: 4px; }

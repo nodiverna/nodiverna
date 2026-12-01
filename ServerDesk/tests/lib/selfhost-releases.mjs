@@ -1,7 +1,9 @@
 // The release catalog (lib/server/agent/releases.ts) on PostgreSQL: only path-form manifests
 // of the pinned publisher whose files the portal serves are listed, and the
 // consistency "catalog ⇔ files" after imports, disable, delete and the chunk
-// cleanup. A throwaway P-256 key is the publisher (scripts/test-publisher.mjs).
+// cleanup: a delete leaves no file row, unused chunks go after 24 hours, and
+// paths and chunks that another agent or plugin release shares keep their
+// exact bytes. A throwaway P-256 key is the publisher (scripts/test-publisher.mjs).
 import assert from 'node:assert/strict';
 import { createHash, createPublicKey, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -10,11 +12,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { sql } from '../../runtime/database.mjs';
-import { importReleaseFolder, runReleaseCheck } from '../../runtime/release-import.mjs';
+import { importReleaseFolder, releaseChunkKey, runReleaseCheck } from '../../runtime/release-import.mjs';
 import { createStorage } from '../../runtime/storage.mjs';
 import { writeTestRelease } from '../../scripts/test-publisher.mjs';
 import { dbModule, sourceDatabase, sourceLoader } from '../support/source-database.mjs';
 import { HttpError } from '../support/http-error.mjs';
+import { releaseDeleter } from '../support/release-deletion.mjs';
 
 const require = createRequire(import.meta.url);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -27,7 +30,7 @@ function libraries(storage, settings = { SITE_ORIGIN: origin }) {
   const load = sourceLoader();
   const server = { HttpError, now: () => Date.now(), config: key => settings[key] ?? '', failure: error => Response.json({ messageKey: error.messageKey }, { status: error.status ?? 500 }) };
   const imports = { '../context': server,'./context':server, '@/lib/server/context': server, '../../release-publisher.json': { default: { publicKey: publicKeyPem } }, 'cloudflare:workers': { env: { BUCKET: storage } } };
-  return { app: load('lib/server/agent/releases.ts', imports), route: load('app/downloads/[file]/route.ts', imports), settings };
+  return { remove: releaseDeleter(load, imports), app: load('lib/server/agent/releases.ts', imports), route: load('app/downloads/[file]/route.ts', imports), settings };
 }
 
 async function fixture(run) {
@@ -97,9 +100,9 @@ test('only the path form verifies, on every origin; the absolute form is refused
   assert.throws(() => app.verifiedRelease(signed(noExe).manifest, signed(noExe).signature), { messageKey: 'apiError.release.nativeNeedsSignedExe' });
 });
 
-test('the catalog lists a row only when it is not deleted, verifies and has a matching file row for every path', () => fixture(async ({ database, app }) => {
+test('the catalog lists a row only when it verifies and has a matching file row for every path', () => fixture(async ({ database, app }) => {
   const listed = signed(pathManifest('4.12.0')), small = signed(pathManifest('4.11.0', { parts: false }));
-  const noFiles = signed(pathManifest('4.10.1')), missingPart = signed(pathManifest('4.10.2')), wrongSize = signed(pathManifest('4.10.3')), wrongHash = signed(pathManifest('4.10.4')), deleted = signed(pathManifest('4.10.5'));
+  const noFiles = signed(pathManifest('4.10.1')), missingPart = signed(pathManifest('4.10.2')), wrongSize = signed(pathManifest('4.10.3')), wrongHash = signed(pathManifest('4.10.4'));
   const badSignature = { ...signed(pathManifest('4.10.6')), signature: sign('sha256', Buffer.from('other bytes'), publisher.privateKey).toString('base64') };
   await store(database, listed);
   await store(database, small);
@@ -107,13 +110,11 @@ test('the catalog lists a row only when it is not deleted, verifies and has a ma
   await store(database, missingPart, { omit: ['/downloads/agent-4.10.2.exe.part2'] });
   await store(database, wrongSize, { change: { '/downloads/agent-4.10.3.zip.part1': { size: 7 } } });
   await store(database, wrongHash, { change: { '/downloads/agent-4.10.4.exe': { sha256: '9'.repeat(64) } } });
-  await store(database, deleted);
-  await database.exec(sql`INSERT INTO agent_release_states VALUES(${deleted.id},'deleted',1,'owner')`);
   await store(database, badSignature);
   const catalog = await app.releases();
   assert.deepEqual(catalog.map(item => item.version), ['4.12.0', '4.11.0']);
   assert.deepEqual(Object.keys(catalog[0]).sort(), ['active', 'changelog', 'createdAt', 'dev', 'id', 'latest', 'manifest', 'sha256', 'signature', 'size', 'version'], 'no legacyForm');
-  for (const item of [noFiles, missingPart, wrongSize, wrongHash, deleted, badSignature]) {
+  for (const item of [noFiles, missingPart, wrongSize, wrongHash, badSignature]) {
     await assert.rejects(app.releaseEnvelopes(item.id), { messageKey: 'apiError.release.notFound' }, item.version);
     await assert.rejects(app.releaseById(item.id), { messageKey: 'apiError.release.notFound' }, item.version);
   }
@@ -151,7 +152,7 @@ test('readiness does not check releases: an empty catalog is ready', async () =>
   } finally { await database.close(); }
 });
 
-test('catalog ⇔ files: after imports, disable, delete and cleanup every catalog path serves its signed bytes and every served path belongs to a catalog release', () => fixture(async ({ database, storage, directory, app, route }) => {
+test('catalog ⇔ files: after imports, disable, delete and cleanup every catalog path serves its signed bytes and every served path belongs to a catalog release', () => fixture(async ({ database, storage, directory, app, route, remove }) => {
   const key = path.join(directory, 'test-publisher.pem');
   await writeFile(key, publisher.privateKey.export({ format: 'pem', type: 'pkcs8' }));
   const folder = name => path.join(directory, name);
@@ -160,8 +161,10 @@ test('catalog ⇔ files: after imports, disable, delete and cleanup every catalo
   const b = writeTestRelease({ key, out: folder('b'), version: '4.12.1', exeSize: 4096 });
   const c = writeTestRelease({ key, out: folder('c'), version: '4.12.2', exeSize: 2048 });
   for (const release of [a, b, c]) assert.equal((await importReleaseFolder(database, { directory: release.directory, storage, publicKeyPem })).status, 'imported');
-  assert.equal((await app.retireRelease(a.id, 'disable', 'owner', sql`TRUE`)).release.version, '4.12.0');
-  await app.retireRelease(b.id, 'delete', 'owner', sql`TRUE`);
+  assert.equal((await app.disableRelease(a.id, 'owner', sql`TRUE`, async () => new Error('changed'))).release.version, '4.12.0');
+  const pathsOfB = (await database.query(sql`SELECT path FROM agent_release_files WHERE release_id=${b.id} ORDER BY path`)).map(row => row.path);
+  assert.ok(pathsOfB.length >= 2);
+  await remove('agent', b.id);
   // The cleanup of the next check, a week later: the chunks of B are no longer referenced.
   const week = Date.now() + 7 * 24 * 60 * 60_000;
   const result = await runReleaseCheck(database, { storage, fetch: async () => Response.json([]), clock: () => week, timers: { setInterval: () => null, clearInterval: () => {} }, log: () => {}, publicKeyPem });
@@ -183,12 +186,69 @@ test('catalog ⇔ files: after imports, disable, delete and cleanup every catalo
     }
   }
   assert.ok(JSON.parse(catalog.find(item => item.id === a.id).manifest).exe.parts.length === 2, 'A has EXE parts');
-  // (b) Every stored path that the route serves belongs to a catalog release; the paths of B are not served.
+  // (b) Every stored path belongs to a catalog release and is served; B has no file row, and its paths are gone.
   const listed = new Set(catalog.map(item => item.id));
   for (const row of await database.query(sql`SELECT release_id,path FROM agent_release_files ORDER BY path`)) {
+    assert.ok(listed.has(row.release_id), `${row.path} belongs to a catalog release`);
     const response = await get(row.path);
-    if (listed.has(row.release_id)) { assert.equal(response.status, 200, row.path); await response.body?.cancel(); continue; }
-    assert.equal(row.release_id, b.id, 'only B is not listed');
-    assert.deepEqual([response.status, (await response.json()).messageKey], [404, 'apiError.download.fileNotFound'], `${row.path} of the deleted release`);
+    assert.equal(response.status, 200, row.path);
+    await response.body?.cancel();
   }
+  for (const pathname of pathsOfB) {
+    const response = await get(pathname);
+    assert.deepEqual([response.status, (await response.json()).messageKey], [404, 'apiError.download.fileNotFound'], `${pathname} of the deleted release`);
+  }
+}));
+
+test('a delete touches no chunk; after 24 hours the next check removes the unused ones, and shared paths and chunks keep their exact bytes', () => fixture(async ({ database, storage, route, remove }) => {
+  const bytes = { zip: Buffer.from('the only zip'), agents: Buffer.from('an exe of two agent releases'), both: Buffer.from('an exe of an agent and a plugin release') };
+  const chunk = content => ({ sha256: hash(content), size: content.length });
+  for (const content of Object.values(bytes)) await storage.put(releaseChunkKey(hash(content)), content);
+  const agent = async (id, version) => database.exec(sql`INSERT INTO agent_releases(id,version,manifest,signature,sha256,size,created_at) VALUES(${id},${version},'{}','x',${'a'.repeat(64)},1,1)`);
+  const gone = randomUUID(), stays = randomUUID(), plugin = randomUUID();
+  await agent(gone, '4.1.0');
+  await agent(stays, '4.2.0');
+  await database.exec(sql`INSERT INTO plugin_releases(id,name,version,manifest,signature,sha256,size,created_at,state) VALUES(${plugin},'dhcp','1.0.0','{}','x',${'a'.repeat(64)},1,1,'disabled')`);
+  const agentFile = (id, pathname, content) => database.exec(sql`INSERT INTO agent_release_files(release_id,path,size,sha256,chunks) VALUES(${id},${pathname},${content.length},${hash(content)},${JSON.stringify([chunk(content)])})`);
+  const pluginFile = (pathname, content) => database.exec(sql`INSERT INTO plugin_release_files(release_id,path,size,sha256,chunks) VALUES(${plugin},${pathname},${content.length},${hash(content)},${JSON.stringify([chunk(content)])})`);
+  await agentFile(gone, '/downloads/gone.zip', bytes.zip);
+  await agentFile(gone, '/downloads/agents.exe', bytes.agents);
+  await agentFile(gone, '/downloads/both.exe', bytes.both);
+  await agentFile(stays, '/downloads/agents.exe', bytes.agents);
+  await pluginFile('/downloads/both.exe', bytes.both);
+  const served = async (pathname, content) => {
+    const response = await route.GET(new Request(origin + pathname), { params: Promise.resolve({ file: pathname.slice('/downloads/'.length) }) });
+    assert.equal(response.status, 200, pathname);
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(content), `${pathname}: the exact bytes`);
+  };
+  const missing = async pathname => {
+    const response = await route.GET(new Request(origin + pathname), { params: Promise.resolve({ file: pathname.slice('/downloads/'.length) }) });
+    assert.equal(response.status, 404, pathname);
+  };
+  const stored = async () => Object.fromEntries(await Promise.all(Object.entries(bytes).map(async ([name, content]) => [name, !!await storage.head(releaseChunkKey(hash(content)))])));
+  const check = clock => runReleaseCheck(database, { storage, fetch: async () => Response.json([]), clock, timers: { setInterval: () => null, clearInterval: () => {} }, log: () => {}, publicKeyPem });
+  const hour = 60 * 60_000, written = Date.now();
+
+  await remove('agent', gone);
+  assert.deepEqual([await database.query(sql`SELECT path FROM agent_release_files WHERE release_id=${gone}`), await database.query(sql`SELECT tag,kind,version FROM release_deletions`)], [[], [{ tag: 'agent-v4.1.0', kind: 'agent', version: '4.1.0' }]], 'no file row is left, one record is written');
+  await missing('/downloads/gone.zip');
+  await served('/downloads/agents.exe', bytes.agents);
+  await served('/downloads/both.exe', bytes.both);
+  assert.deepEqual(await stored(), { zip: true, agents: true, both: true }, 'the delete removes no chunk');
+
+  assert.equal((await check(() => written + 23 * hour)).removedChunks, 0, 'a chunk younger than 24 hours stays');
+  assert.equal((await check(() => written + 25 * hour)).removedChunks, 1);
+  assert.deepEqual(await stored(), { zip: false, agents: true, both: true }, 'only the chunk that no file row uses goes');
+  await served('/downloads/agents.exe', bytes.agents);
+  await served('/downloads/both.exe', bytes.both);
+
+  // The plugin release is the last user of its shared chunk. A storage error does not undo a delete.
+  await remove('plugin', plugin);
+  await missing('/downloads/both.exe');
+  const broken = { ...storage, head: (...args) => storage.head(...args), list: async () => { throw new Error('the storage is not reachable'); }, delete: (...args) => storage.delete(...args) };
+  const failing = await runReleaseCheck(database, { storage: broken, fetch: async () => Response.json([]), clock: () => written + 26 * hour, timers: { setInterval: () => null, clearInterval: () => {} }, log: () => {}, publicKeyPem });
+  assert.deepEqual([failing.status, failing.removedChunks, (await stored()).both, await database.one(sql`SELECT id FROM plugin_releases WHERE id=${plugin}`)], ['ok', 0, true, null], 'the chunk waits for the next check; the release stays deleted');
+  assert.equal((await check(() => written + 27 * hour)).removedChunks, 1);
+  assert.deepEqual(await stored(), { zip: false, agents: true, both: false });
+  await served('/downloads/agents.exe', bytes.agents);
 }));
