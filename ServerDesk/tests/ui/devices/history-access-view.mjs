@@ -9,7 +9,7 @@ import {de} from '../../support/i18n-stubs.mjs';
 let checks=0;
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const downloads=[];
 const harness=panelHarness({hooked:['ui/devices/history/history.tsx','ui/devices/history/activity-table.tsx','ui/devices/history/job-table.tsx']});
 const History=harness.load('ui/devices/history/history.tsx').default;

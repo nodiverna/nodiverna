@@ -26,7 +26,7 @@ const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);ch
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const noop=()=>{};
 const render=(element,locale='en')=>renderToStaticMarkup(h(LocaleProvider,{locale},element));
-const text=value=>value.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+const text=value=>value.replace(/<[^>]+>/g,' ').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 
 // ---- monitoringSummary ----
 const channel=(id,enabled=true)=>({id,name:id,type:'webhook',enabled});

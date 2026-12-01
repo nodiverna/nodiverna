@@ -82,7 +82,7 @@ const english=(html,label)=>{assert.deepEqual(germanIn(visible(html)),[],`${labe
  const never={lastSuccessAt:null,lastRun:null,stale:true},overdue={lastSuccessAt:now-3*86400000,lastRun:null,stale:true},failed={...overdue,lastRun:{startedAt:now-3600000,finishedAt:now-3500000,status:'failed'}};
  assert.deepEqual(maintenanceNoticeText(never,now,'de'),{title:'Die tägliche Bereinigung ist noch nicht gelaufen.',text:`Die tägliche Bereinigung ist auf dieser Installation noch nie fertig geworden. Bis sie läuft, ${consequence} Öffne Einstellungen → Datenaufbewahrung, um sie jetzt zu starten.`});
  const late=maintenanceNoticeText(failed,now,'de');
- assert.equal(late.title,'Die tägliche Bereinigung ist überfällig.');assert.match(late.text,new RegExp(`^Die tägliche Bereinigung ist zuletzt .+ fertig geworden\\. Bis sie wieder läuft, ${consequence.replace(/[.]/g,'\\.')}${failedRun.replace(/[.]/g,'\\.')}$`));
+ assert.equal(late.title,'Die tägliche Bereinigung ist überfällig.');assert.match(late.text,new RegExp(`^Die tägliche Bereinigung ist zuletzt .+ fertig geworden\\. Bis sie wieder läuft, ${consequence.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}${failedRun.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}$`));
  assert.equal(maintenanceNoticeText(overdue,now,'de').text.endsWith('Öffne Einstellungen → Datenaufbewahrung, um den Status zu prüfen.'),true);
  for(const status of [never,overdue,failed]){const text=maintenanceNoticeText(status,now,'en');assert.deepEqual(germanIn(text.title+' '+text.text),[],'maintenance text in English');}
  assert.equal(maintenanceNoticeText(failed,now,'en').text.endsWith('The last run failed, and Settings → Data retention shows the reason.'),true);

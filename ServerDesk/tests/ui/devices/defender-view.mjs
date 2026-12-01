@@ -29,7 +29,7 @@ let checks=0;
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const render=(element,locale='en')=>renderToStaticMarkup(h(LocaleProvider,{locale},element));
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const now=Date.parse('2026-11-04T12:00:00Z'),day=86400000,iso=offset=>new Date(now-offset).toISOString();
 const owner={id:'owner',label:'owner',permissions:['*']},reader={id:'reader',label:'reader',permissions:[]};
 const report=(extra={})=>({available:true,collectedAt:iso(60000),mode:'normal',antivirusEnabled:true,realTimeProtection:true,tamperProtected:true,quickScanAt:iso(day),fullScanAt:iso(10*day),signatureAt:iso(2*3600000),signatureVersion:'1.421.1868.0',productVersion:'4.18.24090.11',otherAntivirus:[],detectionCount:0,activeCount:0,highestActiveSeverity:null,truncated:false,detections:[],exclusions:{paths:[],extensions:[],processes:[]},...extra});

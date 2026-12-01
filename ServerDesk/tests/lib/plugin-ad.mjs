@@ -45,7 +45,8 @@ for(const bad of ['','   ','CORP\\','\\anna','anna@','@corp.example','CORP\\an\\
 const now=Date.UTC(2026,10,9,12);
 const session=(extra={})=>({id:'s1',state:'active',directorySid:domain.sid,expiresAt:now+60_000,mfaLive:true,...extra});
 check(adSessionFor([session()],domain,now)?.id,'s1','the same SID matches');
-check(adSessionFor([session({directorySid:domain.sid.toLowerCase().replace('s-','s-')})],{sid:domain.sid.toLowerCase()},now)?.id,'s1','the SID compares case-insensitive');
+check(adSessionFor([session({directorySid:domain.sid.toLowerCase()})],{sid:domain.sid.toUpperCase()},now)?.id,'s1','the SID compares case-insensitive: lower-case session, upper-case directory');
+check(adSessionFor([session({directorySid:domain.sid.toUpperCase()})],{sid:domain.sid.toLowerCase()},now)?.id,'s1','the SID compares case-insensitive: upper-case session, lower-case directory');
 check(adSessionFor([session({directorySid:'S-1-5-21-9-9-9'})],domain,now),null,'the same name with another SID does not match');
 check(adSessionFor([session({expiresAt:now})],domain,now),null,'expired');
 check(adSessionFor([session({state:'pending'})],domain,now),null,'pending');

@@ -136,7 +136,7 @@ async function noncedPage(pathname, extra, status = 200) {
   assert.match(response.headers.get('content-type') ?? '', /^text\/html/, `${pathname} returns HTML`);
   const nonce = securityHeaders(response, referrerFor(pathname));
   const body = await response.text();
-  const scripts = body.match(/<script\b[^>]*>/g) ?? [];
+  const scripts = body.match(/<script\b[^>]*>/gi) ?? [];
   assert.ok(scripts.length > 0, `${pathname} renders scripts`);
   for (const tag of scripts) assert.ok(tag.includes(`nonce="${nonce}"`), `${pathname} script carries the request nonce: ${tag}`);
   return { nonce, body, headers: JSON.stringify([...response.headers]) };
@@ -231,7 +231,7 @@ try {
   const staticErrorBody = await staticError.text();
   assert.equal(staticErrorBody, await readFile('.next/server/app/_global-error.html', 'utf8'), 'the build-time static fallback is served unchanged');
   assert.match(staticErrorBody, /<h[12]\b[^>]*>[^<]*\w[^<]*<\/h[12]>/, 'the error message is in the server HTML and readable without scripts');
-  const staticErrorScripts = staticErrorBody.match(/<script\b[^>]*>/g) ?? [];
+  const staticErrorScripts = staticErrorBody.match(/<script\b[^>]*>/gi) ?? [];
   assert.ok(staticErrorScripts.length > 0, 'the static error document has scripts');
   for (const tag of staticErrorScripts) assert.doesNotMatch(tag, /\bnonce=/, `the build-time static fallback carries no per-request nonce: ${tag}`);
   // Public files run through the proxy too; only build assets bypass it.

@@ -11,7 +11,7 @@ import {de} from '../../support/i18n-stubs.mjs';
 let checks=0;
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 class ApiError extends Error{constructor(message,status,code){super(message);this.status=status;this.code=code;}}
 const calls=[];let respond=()=>Promise.resolve({});
 const shared={api:(url,body)=>{calls.push({url,body});return respond(url,body);},ApiError,message:error=>error.message,stamp:value=>value?'T'+value:'–',permitted:(server,viewer,right)=>viewer.permissions?.includes('*')===true||server.permissions?.includes(right)===true,v3:server=>server.snapshot?.protocolVersion===3};

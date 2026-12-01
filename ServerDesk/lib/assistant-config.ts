@@ -153,7 +153,12 @@ export function scriptFirstLine(script:string):string{
  return line.length>120?line.slice(0,119)+'…':line;
 }
 /** The number of lines of a script, without trailing empty lines. */
-export const scriptLineCount=(script:string)=>script.replace(/(?:\r?\n|\r)+$/,'').split(/\r?\n|\r/).length;
+export function scriptLineCount(script:string):number{
+ const lines=script.split(/\r?\n|\r/);
+ let count=lines.length;
+ while(count>1&&lines[count-1]==='')count--;
+ return count;
+}
 
 /** The refusal codes of a command tool call. */
 export type AssistantProposalRefusal='notAllowed'|'missingRight'|'deviceOffline'|'agentUnsupported'|'managementRequired'|'invalidParameters'|'invalidScript'|'proposalLimit';

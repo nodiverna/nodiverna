@@ -36,7 +36,7 @@ const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);ch
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const noop=()=>{};
 const render=(element,locale='en')=>renderToStaticMarkup(h(LocaleProvider,{locale},element));
-const text=value=>value.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+const text=value=>value.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const rowsOf=html=>[...html.matchAll(/<tbody>(.*?)<\/tbody>/gs)].flatMap(match=>[...match[1].matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(row=>row[1]));
 const cellsOf=row=>[...row.matchAll(/<t[dh][^>]*>(.*?)<\/t[dh]>/gs)].map(match=>text(match[1]));
 const t=locale=>(key,params)=>translate(locale,key,params);
@@ -278,7 +278,7 @@ const fieldErrors=html=>[...html.matchAll(/class="sdx-field-error"[^>]*>([^<]*)<
  ok(/const chooseAuth=\(auth:SmtpAuth\)=>\{if\(auth===draft\.auth\)return;setSwitched\(true\);/.test(source)&&/key="microsoft365" className=\{modeClass\}/.test(source),'only a change of the sign-in starts the fade, and each sign-in block mounts anew');
  ok(/file\.size>serviceAccountKeyBytes/.test(source)&&/toast\.error\(t\('notifications\.keyFile\.failed'\)\)/.test(source),'the key file is read on the client, at most 16 KiB, with an error toast');
  // Field pairs: each pair is a div with exactly two labels, and a hint or an error stays in its own label.
- const pairsOf=html=>[...html.matchAll(/<div class="(sdx-notification-pair[^"]*)">((?:<div class="sdx-field">.*?<\/div>)+)<\/div>/gs)].map(([,className,inner])=>{
+ const pairsOf=html=>[...html.matchAll(/<div class="(sdx-notification-pair[^"]*)">((?:<div class="sdx-field">(?:(?!<\/div>).)*<\/div>)+)<\/div>/gs)].map(([,className,inner])=>{
   const cells=[...inner.matchAll(/<div class="sdx-field"><label class="sdx-field-label" for="([^"]+)">(.*?)<\/div>/gs)];
   return {className,ids:cells.map(cell=>cell[1]),cells:Object.fromEntries(cells.map(cell=>[cell[1],cell[2]])),whole:cells.map(cell=>cell[0]).join('')===inner};
  });
@@ -298,7 +298,7 @@ const fieldErrors=html=>[...html.matchAll(/class="sdx-field-error"[^>]*>([^<]*)<
  const rulesOf=sheet=>[...sheet.matchAll(/^[ \t]*([^{}\n@/][^{}\n]*?)\s*\{([^}]*)\}/gm)].map(match=>({selectors:match[1].split(/,\s*(?![^(]*\))/).map(part=>part.trim()),body:match[2].trim()}));
  const declarations=(rules,selector)=>rules.filter(rule=>rule.selectors.includes(selector)).map(rule=>rule.body).join(' ');
  const top=rulesOf(css.replace(/@media[^{]*\{[\s\S]*?\n\}/g,'')),phone=[...css.matchAll(narrow)].flatMap(match=>rulesOf(match[1]));
- const declares=(body,declaration)=>new RegExp(`(?:^|[;{]\\s*)${declaration.replace(/[()]/g,'\\$&')};`).test(body);
+ const declares=(body,declaration)=>new RegExp(`(?:^|[;{]\\s*)${escapeRegExp(declaration)};`).test(body);
  const pairBase=declarations(top,'.sdx-notification-pair');
  ok(declares(pairBase,'align-items: start'),'the cells of a pair align to the top');
  ok(declares(pairBase,'grid-template-columns: minmax(0, 1fr) minmax(0, 140px)')&&(declares(pairBase,'gap: 12px')||declares(pairBase,'column-gap: 12px')),'server and port: a flexible column and at most 140px, 12px apart');
@@ -564,7 +564,7 @@ const fieldErrors=html=>[...html.matchAll(/class="sdx-field-error"[^>]*>([^<]*)<
  check(posts.map(post=>post.url),['/api/notifications/rules?scope=device%3Ad1'],'one load of the rules that reach the device');
  ok(/role="status"[^>]*>.*?You set notification rules on device groups, customers and All devices\. These rules apply to this device\./s.test(html),'one info Notice first');
  // The head carries the description line (SectionHead description), before the Notice.
- const deviceMeta='<div class="sdx-section-head-text"><h2 id="[^"]+" class="sr-only">Notification rules</h2><p>See which alarm levels and events of this device go to which channels\.</p></div>';
+ const deviceMeta='<div class="sdx-section-head-text"><h2 id="[^"]+" class="sr-only">Notification rules</h2><p>See which alarm levels and events of this device go to which channels\\.</p></div>';
  const headAt=markup=>markup.search(new RegExp(deviceMeta));
  ok(headAt(html)>=0&&headAt(html)<html.indexOf('role="status"'),'the device head: the description line before the info Notice');
  check((html.match(/role="status"/g)??[]).length,1,'a real device with rules: the info Notice stays');

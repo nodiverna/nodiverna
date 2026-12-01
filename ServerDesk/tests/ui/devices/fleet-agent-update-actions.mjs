@@ -107,7 +107,7 @@ assert.deepEqual([ui.button('Updates prüfen').props.blocked,ui.button('Updates 
 assert.equal(ui.find(node=>node.type==='ConfirmDialog').props.open,false,'a locked selection opens no confirmation');checks+=2;
 ui.props.viewer.permissions=['portal.msp.crossCustomer'];ui.render();
 assert.deepEqual([ui.button('Updates prüfen').props.blocked,ui.button('Updates prüfen').props.title],[undefined,undefined],'with the right the selection is free');ui.prepare();
-assert.equal(ui.find(node=>node.type==='ConfirmDialog').props.open,true);assert.match(ui.text(),new RegExp(hintText.replaceAll('.','\.')),'"Agent-Updates freigeben" shows the hint');checks+=3;
+assert.equal(ui.find(node=>node.type==='ConfirmDialog').props.open,true);assert.ok(ui.text().includes(hintText),'"Agent-Updates freigeben" shows the hint');checks+=3;
 ui.confirm();await ui.settle(()=>ui.calls.some(call=>call.payload));assert.deepEqual(ui.calls.find(call=>call.payload).payload.serverIds,['a1','a2','b1']);checks++;ui.unmount();
 ui=harness({servers:[device('a1',{customerId:'A'}),device('a2',{customerId:'A'}),device('demo')]});await ui.settle();ui.open();ui.button('Bis zu 20 auswählen').props.onClick();ui.render();
 assert.deepEqual([ui.button('Updates prüfen').props.blocked,ui.button('Updates prüfen').props.title],[undefined,undefined],'one customer (and devices without customer) stay free');ui.prepare();

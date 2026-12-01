@@ -153,7 +153,7 @@ test('no request (list, asset, redirect hop) carries an Authorization header; ba
   });
   assert.deepEqual(await check(gh), { status: 'ok', imported: 1, present: 0, failed: 2, removedChunks: 0 });
   assert.deepEqual([(await importRow(evil.tag)).reason, (await importRow(plain.tag)).reason], ['invalidResponse', 'invalidResponse']);
-  assert.ok(!gh.calls.some(call => call.url.startsWith('https://evil.example') || call.url.startsWith('http:')), 'a refused target is never requested');
+  assert.ok(!gh.calls.map(call => new URL(call.url)).some(url => url.hostname === 'evil.example' || url.protocol === 'http:'), 'a refused target is never requested');
   assert.ok(gh.calls.some(call => call.url === releaseListUrl) && gh.calls.some(call => call.url.includes('/releases/assets/')) && gh.calls.some(call => call.url.startsWith('https://objects.githubusercontent.com/')), 'the list, the asset endpoints and the redirect targets were requested');
   for (const call of gh.calls) assert.equal(Object.keys(call.headers).some(name => name.toLowerCase() === 'authorization'), false, `no Authorization header on ${call.url}`);
   // Four redirects: three are followed, the fourth fails the release.

@@ -476,7 +476,7 @@ test('mutations of the real code are caught', () => {
     assert.deepEqual(result.writerProblems, []);
     assert.deepEqual(result.unhandled.map((entry) => entry.state), [state]);
     assert.ok(result.unhandled[0].locations.length > 0 && result.unhandled[0].locations.every((location) => location.startsWith(`${file}:`)), result.unhandled[0].message);
-    assert.match(result.unhandled[0].message, new RegExp(`^Transfer state '${state}' is not handled by maintenance: add it to expiringTransferStates or to the immediately ending states in scripts/selfhost\\.mjs \\(${file.replace(/[./]/g, '\\$&')}:\\d+`));
+    assert.match(result.unhandled[0].message, new RegExp(`^Transfer state '${state}' is not handled by maintenance: add it to expiringTransferStates or to the immediately ending states in scripts/selfhost\\.mjs \\(${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:\\d+`));
   };
 
   expectUnhandled(mutate('lib/server/devices/transfers.ts', replace("UPDATE transfers SET state='completed'", "UPDATE transfers SET state='verified'")), 'verified', 'lib/server/devices/transfers.ts');

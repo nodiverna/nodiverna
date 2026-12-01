@@ -21,7 +21,7 @@ let checks=0;
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const read=file=>readFileSync(serverDeskRoot+file,'utf8');
-const decode=text=>text.replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>');
+const decode=text=>text.replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
 
 const berlin={type:'group',id:'g-berlin',name:'Berlin',visible:true},hidden={type:'group',id:'g-hidden',name:'Hidden',visible:false};
 const view=(patch={})=>({scope:{type:'device',id:'d-1',name:'SRV-1'},canEdit:true,reason:null,
