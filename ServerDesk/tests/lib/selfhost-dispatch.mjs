@@ -2,24 +2,29 @@
 // (runtime/launcher/dispatch.mjs): the same arguments, working directory and
 // output, its exit code, a temporary folder that is removed, no second
 // dispatch, and the image version when packages are not supported, none is active
-// or the active one fails a check. A copy of the real selfhost.mjs proves that
+// or a check refuses the active one. When a valid one cannot be used, only
+// migrate and backup use the image version, and every other command stops. A
+// copy of the real selfhost.mjs proves that
 // every command except secrets asks the dispatch first. Synthetic trees and a
 // throwaway key; the tests with a package need tar and skip with a message without it.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import fsPromises, { chmod, cp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { dispatchCommand, imageFallbackCommands } from '../../runtime/launcher/dispatch.mjs';
 import { serverDeskRoot } from '../support/paths.mjs';
-import { portalInstallation, tarMissing } from '../support/portal-packages.mjs';
+import { portalInstallation, portalManifestOf, signedRecord, tarMissing } from '../support/portal-packages.mjs';
 
 const needsTar = { skip: tarMissing };
 const windows = process.platform === 'win32';
-const withInstallation = run => async () => {
+const withInstallation = run => async t => {
   const installation = await portalInstallation();
-  try { await run(installation); } finally { await installation.remove(); }
+  try { await run(installation, t); } finally { await installation.remove(); }
 };
 
 /**
@@ -88,15 +93,25 @@ test('the image runs the command when packages are not supported or none is acti
   assert.deepEqual(await installation.recorded(), []);
 }));
 
-test('the image runs the command when the active package fails a check or cannot be extracted, with one line on stderr', needsTar, withInstallation(async installation => {
+/** One line on stderr, and the image version runs the command. */
+function imageRuns(result, reason, label = reason) {
+  assert.deepEqual([result.status, result.stdout], [0, 'image runs it\n'], label);
+  assert.match(result.stderr, new RegExp(`^ServerDesk: The package \\S+ is not used for this command \\(${reason}\\): .+[^.]\\. The image version 1\\.0\\.0 runs it\\.\\n$`), label);
+}
+/** Exit code 1 and one line on stderr: neither the image version nor the package ran. */
+function stopped(result, reason, label = reason) {
+  assert.deepEqual([result.status, result.stdout], [1, ''], label);
+  assert.match(result.stderr, new RegExp(`^ServerDesk: The active package 1\\.1\\.0 cannot be used for this command \\(${reason}\\): .+[^.]\\. The command did not run\\.\\n$`), label);
+}
+const restore = ['restore', '--input', 'x', '--replace'];
+const stoppingCommands = [restore, ['maintenance'], ['rewrap-secrets'], ['reset-totp', '--confirm'], ['bootstrap-owner', '--username', 'admin'], ['import-release', './folder'], ['new-command', 'migrate'], ['toString']];
+const fallbackCommands = [['migrate'], ['migrate', '--check'], ['migrate', '--skip-backup'], ['backup'], ['backup', '--output', 'restore']];
+
+test('a check that refuses the active package leaves every command to the image version', needsTar, withInstallation(async installation => {
   const files = await installation.add('1.1.0');
   await installation.setState({ active: '1.1.0' });
   const { run } = await commandLine(installation);
-  const refused = (reason, env = {}) => {
-    const result = run(['migrate'], env);
-    assert.deepEqual([result.status, result.stdout], [0, 'image runs it\n'], reason);
-    assert.match(result.stderr, new RegExp(`^ServerDesk: The package [^ ]+ is not used for this command \\(${reason}\\): .+[^.]\\. The image version 1\\.0\\.0 runs it\\.\\n$`), reason);
-  };
+  const refused = reason => { for (const args of [restore, ['maintenance'], ['migrate']]) imageRuns(run(args), reason, `${reason}: ${args.join(' ')}`); };
   const archive = await readFile(files.archive);
   await writeFile(files.archive, Buffer.concat([archive, Buffer.from('x')]));
   refused('hashMismatch');
@@ -108,17 +123,98 @@ test('the image runs the command when the active package fails a check or cannot
   refused('notNewer');
   await installation.setState({ active: '1.5.0' });
   refused('notAFolder');
-  await installation.setState({ active: '1.1.0' });
-  await rm(installation.runDirectory, { recursive: true });
-  await writeFile(installation.runDirectory, '');
-  refused('extractFailed');
   assert.deepEqual(await installation.recorded(), [], 'nothing of a package ran');
-  // A broken state file: the command line only reads it.
+  assert.equal(existsSync(path.join(installation.runDirectory, 'tools')), false, 'nothing was extracted');
+  // A broken state file counts as empty, and the command line only reads it.
   await writeFile(installation.stateFile, '{');
   const broken = run(['migrate']);
   assert.deepEqual([broken.status, broken.stdout], [0, 'image runs it\n']);
   assert.match(broken.stderr, /^ServerDesk: The state file .* is not readable .* It counts as empty\.\n$/);
   assert.deepEqual([await readFile(installation.stateFile, 'utf8'), existsSync(`${installation.stateFile}.bad`)], ['{', false]);
+}));
+
+test('when a valid active package cannot be extracted, only migrate and backup use the image version, and every other command stops', needsTar, withInstallation(async installation => {
+  assert.deepEqual(imageFallbackCommands, ['migrate', 'backup']);
+  const files = await installation.add('1.1.0');
+  await installation.setState({ active: '1.1.0' });
+  const state = await readFile(installation.stateFile, 'utf8'), { run } = await commandLine(installation);
+  // The run directory is a file: nothing can be extracted.
+  await rm(installation.runDirectory, { recursive: true });
+  await writeFile(installation.runDirectory, '');
+  for (const args of stoppingCommands) stopped(run(args), 'extractFailed', args.join(' '));
+  for (const args of fallbackCommands) imageRuns(run(args), 'extractFailed', args.join(' '));
+  assert.equal(await readFile(installation.runDirectory, 'utf8'), '', 'the run directory stays as it is');
+  // A signed archive that tar cannot read: the error is later, and tar prints more than one line.
+  await rm(installation.runDirectory);
+  const broken = Buffer.from('this is not a gzip file');
+  await writeFile(files.archive, broken);
+  await writeFile(files.record, JSON.stringify(signedRecord(portalManifestOf('1.1.0', broken), '1.1.0', installation.keys.privateKey)));
+  stopped(run(restore), 'extractFailed', 'tar, restore');
+  imageRuns(run(['migrate']), 'extractFailed', 'tar, migrate');
+  assert.deepEqual(await readdir(path.join(installation.runDirectory, 'tools')), [], 'no folder and no copy stays');
+  assert.deepEqual(await installation.recorded(), [], 'nothing of the package ran');
+  assert.equal(await readFile(installation.stateFile, 'utf8'), state);
+}));
+
+test('when the check of the active package cannot finish, only migrate and backup use the image version', needsTar, withInstallation(async (installation, t) => {
+  const files = await installation.add('1.1.0');
+  await installation.setState({ active: '1.1.0' });
+  // Without facts, the dispatch reads them from the image, which has no key file here.
+  const { run } = await commandLine({ ...installation, facts: undefined });
+  stopped(run(restore), 'unreadable', 'no key file');
+  stopped(run(['new-command']), 'unreadable', 'no key file, an unknown command');
+  for (const args of [['migrate', '--check'], ['backup']]) imageRuns(run(args), 'unreadable', args.join(' '));
+  // A folder or a file that this user cannot read is no refused package.
+  if (windows || process.getuid() === 0) t.diagnostic('Missing read rights are not checked: this needs a normal user on Linux.');
+  else {
+    const other = await commandLine(installation);
+    for (const file of [installation.folderOf('1.1.0'), files.record, files.archive]) {
+      const { mode } = await stat(file);
+      await chmod(file, 0);
+      stopped(other.run(restore), 'unreadable', file);
+      imageRuns(other.run(['migrate']), 'unreadable', file);
+      await chmod(file, mode);
+    }
+  }
+  assert.deepEqual(await installation.recorded(), [], 'nothing of the package ran');
+}));
+
+test('an error after the check also stops the command: a changed archive, and a process that cannot start', needsTar, withInstallation(async installation => {
+  const files = await installation.add('1.1.0');
+  await installation.setState({ active: '1.1.0' });
+  const { imageDirectory, runDirectory, device, facts, env } = installation, tools = path.join(runDirectory, 'tools');
+  const dispatch = async (args, options = {}) => {
+    const lines = [];
+    const status = await dispatchCommand({ args, env, imageDirectory, runDirectory, device, facts, signals: new EventEmitter(), log: line => lines.push(`ServerDesk: ${line}\n`), stdio: 'ignore', ...options });
+    return { status: status ?? 0, stdout: status === null ? 'image runs it\n' : '', stderr: lines.join('') };
+  };
+  // Node.js throws at once when the arguments are too long, and reports a missing program later.
+  const long = 'x'.repeat(3 * 1024 * 1024);
+  stopped(await dispatch([...restore, long]), 'startFailed', 'long arguments');
+  imageRuns(await dispatch(['backup', long]), 'startFailed', 'long arguments, backup');
+  const node = process.execPath;
+  try {
+    process.execPath = installation.at('no-node');
+    stopped(await dispatch(restore), 'startFailed', 'no program');
+    imageRuns(await dispatch(['migrate']), 'startFailed', 'no program, migrate');
+  } finally { process.execPath = node; }
+  assert.deepEqual(await readdir(tools), [], 'no folder and no copy stays');
+  // The archive changes after the check: the new folder for the extraction is the first step after it.
+  const archive = await readFile(files.archive), changed = Buffer.from(archive), original = fsPromises.mkdtemp;
+  changed[changed.length - 1] ^= 1;
+  try {
+    fsPromises.mkdtemp = async (...args) => { await writeFile(files.archive, changed); return original(...args); };
+    syncBuiltinESMExports();
+    for (const [args, expected] of [[restore, stopped], [['migrate'], imageRuns]]) {
+      await writeFile(files.archive, archive);
+      expected(await dispatch(args), 'hashMismatch', `changed after the check: ${args[0]}`);
+    }
+  } finally {
+    fsPromises.mkdtemp = original;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await readdir(tools), [], 'no folder and no copy stays');
+  assert.deepEqual(await installation.recorded(), [], 'nothing of the package ran');
 }));
 
 test('a stop signal goes to the command of the package, and the folder is removed', { skip: tarMissing || (windows && 'Windows has no SIGTERM') }, withInstallation(async installation => {

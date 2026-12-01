@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -267,6 +267,21 @@ test('every package that fails a check is ignored with one line, stays in the st
   assert.equal(existsSync(path.join(installation.runDirectory, 'app')), false, 'nothing is extracted');
   assert.deepEqual((await installation.recorded()).map(entry => entry.label), ['image'], 'nothing of a package runs');
   await run.exit();
+}));
+
+const normalUser = !windows && process.getuid() !== 0;
+test('a package that this user cannot read is ignored as unreadable, and the next version starts', { skip: tarMissing || (!normalUser && 'this needs a normal user on Linux') }, withInstallation({}, async installation => {
+  await installation.add('1.1.0');
+  await installation.add('1.2.0');
+  await chmod(installation.folderOf('1.2.0'), 0);
+  try {
+    const run = await launch(installation);
+    assert.equal(await run.answer(), '1.1.0');
+    assert.match(run.logs[0], /^The package 1\.2\.0 is ignored \(unreadable\): EACCES/);
+    await run.active('1.1.0');
+    assert.deepEqual((await installation.state()).blocked, {});
+    await run.exit();
+  } finally { await chmod(installation.folderOf('1.2.0'), 0o700); }
 }));
 
 test('a package for another platform is ignored', needsTar, withInstallation({}, async installation => {

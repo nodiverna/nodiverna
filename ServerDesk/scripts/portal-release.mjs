@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { registryDigest } from './app-release.mjs';
-import { isPortalImage, parsePortalRecord, portalPackageFiles, portalPackageLimits, portalPackagePlatform, verifyPortalArchive, verifyPortalRecord } from '../runtime/portal-package-verify.mjs';
+import { isPortalImage, parsePortalRecord, portalManifestProblem, portalPackageFiles, portalPackageLimits, portalPackagePlatform, verifyPortalArchive, verifyPortalRecord } from '../runtime/portal-package-verify.mjs';
 import { isBaseVersion } from '../runtime/release-version.mjs';
 
 // The update package of a portal release from the CI
@@ -21,11 +21,14 @@ export const artifactFile = 'portal-artifact.json';
 export const signedRecordFile = '.build/portal-release.json';
 const buildFolder = '.build';
 const publicKeyFile = 'lib/release-publisher.json';
-const digest = /^[a-f0-9]{64}$/;
 const migrationFile = /^\d{4}_.+\.sql$/;
 
 const requireVersion = version => { if (!isBaseVersion(version)) throw new Error(`Portal version "${version}" must be X.Y.Z.`); };
 const requireImage = (name, imageDigest) => { if (!isPortalImage({ name, digest: imageDigest })) throw new Error(`The image "${name}" and the digest "${imageDigest}" must be a repository name without a tag and sha256:<64 hex characters>.`); };
+
+// A file name from a download, for an error text. Any other character becomes
+// "?", so a name cannot write a workflow command into the log.
+const shownName = name => name.slice(0, 100).replace(/[^\w.-]/g, '?');
 
 /** The migrations entry of the manifest for the file names of a drizzle/ folder. */
 export function migrationsOf(names) {
@@ -108,13 +111,20 @@ export async function writePortalPackage({ version, out, archive }) {
   return artifact;
 }
 
-/** The parsed portal-artifact.json of the folder. It must be for this version. */
+/**
+ * The parsed portal-artifact.json of the folder. It must be for this version,
+ * and every value must pass the rules of the signed manifest. Before bind, it
+ * has no image. The job that wrote the file runs third-party code, so an error
+ * text never has a value of it, and the caller can print the checked values.
+ */
 export function readArtifact(directory, version) {
   requireVersion(version);
   let artifact;
   try { artifact = JSON.parse(readFileSync(path.join(directory, artifactFile), 'utf8')); } catch { throw new Error(`${artifactFile} is missing or not valid JSON.`); }
-  if (artifact?.version !== version) throw new Error(`${artifactFile} has version ${artifact?.version}, not ${version}.`);
-  if (artifact.name !== portalPackageFiles(version).archive || !Number.isSafeInteger(artifact.size) || typeof artifact.sha256 !== 'string' || !digest.test(artifact.sha256)) throw new Error(`${artifactFile} does not describe ${portalPackageFiles(version).archive}.`);
+  if (artifact?.version !== version) throw new Error(`${artifactFile} is not for version ${version}.`);
+  // The manifest that the signing script would make; only its time is not known yet.
+  const problem = portalManifestProblem(JSON.parse(portalManifest({ artifact, image: artifact.image ?? null, createdAt: 0 })), version);
+  if (problem) throw new Error(`${artifactFile} is not valid: ${problem}`);
   return artifact;
 }
 
@@ -153,8 +163,8 @@ export function stagePortalBuild({ from, to, version }) {
   const required = [artifactFile, portalPackageFiles(version).archive];
   for (const name of readdirSync(from).sort()) {
     const entry = lstatSync(path.join(from, name));
-    if (entry.isSymbolicLink()) throw new Error(`The build artifact has a link: ${name}.`);
-    if (!entry.isFile() || !required.includes(name)) throw new Error(`The build artifact has an unexpected entry: ${name}.`);
+    if (entry.isSymbolicLink()) throw new Error(`The build artifact has a link: ${shownName(name)}.`);
+    if (!entry.isFile() || !required.includes(name)) throw new Error(`The build artifact has an unexpected entry: ${shownName(name)}.`);
   }
   for (const name of required) if (!existsSync(path.join(from, name))) throw new Error(`The build artifact has no ${name}.`);
   readArtifact(from, version);
@@ -211,7 +221,7 @@ async function verify({ dir, version, requireImage: imageNeeded }) {
   const manifest = verifyPortalRecord({ record, publicKeyPem, version });
   if (imageNeeded && manifest.image === null) throw new Error(`The manifest of portal ${version} names no image.`);
   await verifyPortalArchive({ file: path.join(dir, names.archive), manifest });
-  for (const name of readdirSync(dir)) if (!Object.values(names).includes(name)) throw new Error(`The release assets have an unexpected entry: ${name}.`);
+  for (const name of readdirSync(dir)) if (!Object.values(names).includes(name)) throw new Error(`The release assets have an unexpected entry: ${shownName(name)}.`);
   console.log(`Portal ${version}: the release assets match the signature of ${publicKeyFile}.${manifest.image ? ` Image: ${manifest.image.name}@${manifest.image.digest}` : ''}`);
 }
 
@@ -241,7 +251,7 @@ async function imageDigestOf({ image, version, check }, env) {
   const actual = await registryDigest({ image, version }, { env });
   if (check) {
     const bound = readArtifact(buildFolder, version).image;
-    if (bound?.name !== image || bound?.digest !== actual) throw new Error(`The build artifact names the image ${bound?.name}@${bound?.digest}, but the registry has ${image}@${actual} for the tag ${version}.`);
+    if (bound?.name !== image || bound?.digest !== actual) throw new Error(`The build artifact names ${bound ? `the image ${bound.name}@${bound.digest}` : 'no image'}, but the registry has ${image}@${actual} for the tag ${version}.`);
   }
   console.log(actual);
 }

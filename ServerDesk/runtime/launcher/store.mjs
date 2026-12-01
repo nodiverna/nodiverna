@@ -17,7 +17,14 @@ export async function storeEntries(directory) {
   return (await readdir(path.join(directory, packagesFolder))).sort();
 }
 
-const kind = async (file, check) => { try { return check(await lstat(file)); } catch { return false; } };
+// Only a missing entry is "no". Any other error, for example EACCES or EIO, says
+// nothing about the package, so it must not look like a refused one.
+const kind = async (file, check) => {
+  try { return check(await lstat(file)); } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false;
+    throw error;
+  }
+};
 /** Whether the path is a folder itself and not a link to one. */
 export const isPlainFolder = file => kind(file, entry => entry.isDirectory());
 /** Whether the path is a regular file and not a link. */

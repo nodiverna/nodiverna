@@ -561,7 +561,11 @@ Each portal release also has an update package. It is one archive with the compl
 
 The portal does not download packages. Use the update commands on the page.
 
-**The launcher:** The container starts with a small launcher. The launcher always runs from the image. It starts the newest valid package from the data volume, or the version in the image. Its lines in the container log start with `ServerDesk:`. They show which version starts, where it comes from and why the launcher ignored a package. An error with a package never stops the container.
+**The launcher:** The container starts with a small launcher. The launcher always runs from the image. It starts the newest valid package from the data volume, or the version in the image. Its lines in the container log start with `ServerDesk:`. They show which version starts, where it comes from and why the launcher ignored a package.
+
+An error of the store, the state file, the package check or the extraction never stops the container. If the first start of a package fails, the container also continues. But the active package starts without this protection. If it crashes or fails while it starts, the container ends, as with the image version.
+
+In this case, set `PORTAL_SELF_UPDATE=off` as the part below tells. Then the container starts the version in the image. This works only if this version can use the current database.
 
 An installation with an older image has no launcher. It needs one image update with the update commands to get it.
 
@@ -601,7 +605,17 @@ The launcher ignores a package that is not valid. It writes one line with the ve
 
 When no other package can start, the launcher starts the version in the image. If the database check has no result, the launcher tries again for a maximum of 5 minutes. Then it starts the active version or the version in the image. It does not block the package.
 
-**Commands:** When a package is active and valid, `selfhost.mjs` runs each command except `secrets` with this package. Thus, commands such as `migrate`, `backup` and `restore` match the version that runs. This also applies to `docker compose run`, `docker compose exec` and the service `migrate` of the quick-start file. If the command cannot use the active package, it writes the reason to the error output and runs with the image version.
+**Commands:** When a package is active and valid, `selfhost.mjs` runs each command except `secrets` with this package. Thus, commands such as `migrate`, `backup` and `restore` match the version that runs. This also applies to `docker compose run`, `docker compose exec` and the service `migrate` of the quick-start file.
+
+If a check refuses the active package, the image version runs the command. For example, the package is not newer than the image after an image update. The launcher also ignores such a package. The command writes the reason to the error output.
+
+The check can also fail to finish, for example because a file is not readable. The extraction or the start of the command can fail too. Then the portal can still run the package, and an older version could damage its data. Thus, the command stops with exit code 1. The message ends with `The command did not run.`, and nothing changed. Do these checks, and run the command again:
+
+- Make sure that the host has free disk space.
+- Make sure that the user of the container can write to `/var/lib/nodiverna/run`.
+- Make sure that this user can read the files in `/data/portal`.
+
+There are two exceptions: in these cases, `migrate` (also with `--check`) and `backup` run with the image version. `migrate` refuses a newer database before it changes anything, and `backup` only reads the database. Thus, such an error alone does not stop the start of the quick-start installation.
 
 `migrate --check` shows if the database needs a migration. It changes nothing and makes no backup. The output shows the applied, the pending and the unknown migrations. An unknown migration is in the database but not in this version. The exit code gives the result:
 

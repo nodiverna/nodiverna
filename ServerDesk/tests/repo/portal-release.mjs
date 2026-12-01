@@ -17,7 +17,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { registryDigest } from '../../scripts/app-release.mjs';
-import { archiveOptions, bindPortalPackage, migrationsOf, portalManifest, stagePortalBuild, writePortalPackage } from '../../scripts/portal-release.mjs';
+import { archiveOptions, bindPortalPackage, migrationsOf, portalManifest, signPortalRecord, stagePortalBuild, writePortalPackage } from '../../scripts/portal-release.mjs';
 import { productionPublisherFingerprint, publisherFingerprint, TestPublisherError, treeArchive, writeTestPortalPackage } from '../../scripts/test-publisher.mjs';
 import { portalPackageFiles, verifyPortalArchive, verifyPortalRecord } from '../../runtime/portal-package-verify.mjs';
 import { serverDeskRoot } from '../support/paths.mjs';
@@ -129,7 +129,7 @@ test('bind needs the same bytes and the same facts, and then stores the image', 
   const before = await readFile(path.join(at('first'), 'portal-artifact.json'), 'utf8');
   for (const again of ['bytes', 'facts']) await assert.rejects(bind(again), /^Error: The package of ghcr\.io\/nodiverna\/nodiverna@sha256:[0-9a-f]{64} \(SHA-256 [0-9a-f]{64}\) differs from the package of the tested image/);
   for (const changes of [{ imageDigest: '' }, { imageDigest: 'latest' }, { image: `${image}:1.2.3` }]) await assert.rejects(bind('same', changes), /must be a repository name without a tag and sha256:/);
-  await assert.rejects(bind('same', { version: '1.2.4' }), /has version 1\.2\.3, not 1\.2\.4/);
+  await assert.rejects(bind('same', { version: '1.2.4' }), /is not for version 1\.2\.4\./);
   // The metadata of the second package say the same, but its archive does not.
   await writeFile(path.join(at('same'), names.archive), 'ARCHIVE');
   await assert.rejects(bind('same'), { message: `${names.archive} does not match portal-artifact.json.` });
@@ -170,7 +170,7 @@ test('stage copies only the two build files into .build/ and refuses links and e
   }
   await fresh();
   await writeFile(path.join(at('from'), 'portal-artifact.json'), JSON.stringify({ version: '1.2.4' }));
-  await refused('portal-artifact.json has version 1.2.4, not 1.2.3.', 'metadata of another version');
+  await refused('portal-artifact.json is not for version 1.2.3.', 'metadata of another version');
   for (const name of ['portal-artifact.json', names.archive]) {
     await fresh();
     await cp(path.join(at('from'), name), at('outside'));
@@ -182,6 +182,40 @@ test('stage copies only the two build files into .build/ and refuses links and e
     }
     await refused(`The build artifact has a link: ${name}.`, `a link ${name}`);
   }
+}));
+
+test('stage and digests print no value that could be a workflow command', t => inFolder(async at => {
+  const { release } = await checkout(at('checkout'));
+  const plain = await build(at('build')), file = path.join(at('build'), 'portal-artifact.json');
+  const outputs = async () => {
+    const results = ['stage', 'digests'].map(command => [command, release(command, '--dir', at('build'), '--version', version)]);
+    for (const [command, { stdout, stderr }] of results) {
+      for (const line of `${stdout}\n${stderr}`.split(/\r\n|\r|\n/)) assert.ok(!line.trimStart().startsWith('::') && !line.includes('##['), `${command}: ${line}`);
+    }
+    return results.map(([, result]) => result);
+  };
+  for (const result of await outputs()) assert.equal(result.status, 0, result.stderr);
+  for (const attack of ['\n::error::evil', '\r::add-mask::evil', '##[error]evil']) {
+    for (const changes of [
+      { version: `${version}${attack}` }, { node: `22${attack}` }, { baseLevel: `1${attack}` }, { platform: `linux-x64${attack}` }, { name: `${names.archive}${attack}` }, { size: `7${attack}` }, { sha256: `${plain.sha256}${attack}` },
+      { migrations: { count: 2, last: `0001_second.sql${attack}` } }, { migrations: { count: `2${attack}`, last: '0001_second.sql' } },
+      { image: { name: `${image}${attack}`, digest: imageDigest } }, { image: { name: image, digest: `${imageDigest}${attack}` } }, { image: attack },
+    ]) {
+      await writeFile(file, JSON.stringify({ ...plain, ...changes }));
+      for (const result of await outputs()) {
+        assert.deepEqual([result.status, result.stdout], [1, ''], JSON.stringify(changes));
+        assert.match(result.stderr, /^portal-artifact\.json is not (?:valid|for version)/);
+        assert.ok(!result.stderr.includes('evil'), 'the value is in no error text');
+      }
+    }
+  }
+  // A file name in the download is also chosen by the publish job.
+  await writeFile(file, JSON.stringify(plain));
+  try { await writeFile(path.join(at('build'), '##[error]evil'), ''); } catch (error) { t.diagnostic(`The name is not checked: ${error.code}`); return; }
+  if (process.platform !== 'win32') await writeFile(path.join(at('build'), '\n::error::evil'), '');
+  const [staged] = await outputs();
+  assert.equal(staged.status, 1);
+  assert.match(staged.stderr, /^The build artifact has an unexpected entry: \?+error\?+evil\.$/m);
 }));
 
 test('stage, sign, assets and verify make exactly the two assets with the digest of the image', () => inFolder(async at => {
@@ -233,10 +267,14 @@ test('stage, sign, assets and verify make exactly the two assets with the digest
   const other = release('verify', '--dir', at('assets'), '--version', '1.2.4');
   assert.equal(other.status, 1);
 
-  // A build without an image can be signed for a test, but it never becomes a release.
+  // The signing script never signs a build without an image.
   await rm(path.join(root, '.build'), { recursive: true });
   run('stage', '--dir', at('again'), '--version', version);
-  assert.equal(sign().status, 0);
+  assert.equal(sign().status, 1);
+  assert.equal(existsSync(path.join(root, '.build', 'portal-release.json')), false);
+  // A valid test record without an image, made directly, never becomes a release.
+  const unbound = JSON.parse(await readFile(path.join(root, '.build', 'portal-artifact.json'), 'utf8'));
+  await put('.build/portal-release.json', JSON.stringify(signPortalRecord({ artifact: unbound, image: null, createdAt: before, privateKey: keys.privateKey, publicKeyPem: pem(keys.publicKey) })));
   run('assets', '--out', at('no-image'), '--version', version);
   assert.equal(release('verify', '--dir', at('no-image'), '--version', version).status, 0);
   const refused = release('verify', '--dir', at('no-image'), '--version', version, '--require-image');
@@ -246,7 +284,8 @@ test('stage, sign, assets and verify make exactly the two assets with the digest
 test('the signing script refuses another key, changed files and facts that differ from its checkout', () => inFolder(async at => {
   const root = at('checkout'), { keys, put, sign } = await checkout(root);
   await build(path.join(root, '.build'));
-  const artifact = JSON.parse(await readFile(path.join(root, '.build', 'portal-artifact.json'), 'utf8'));
+  const artifact = { ...JSON.parse(await readFile(path.join(root, '.build', 'portal-artifact.json'), 'utf8')), image: { name: image, digest: imageDigest } };
+  await put('.build/portal-artifact.json', JSON.stringify(artifact));
   const refused = (message, env, args) => {
     const result = sign(env, args);
     assert.equal(result.status, 1, message.source);
@@ -256,7 +295,7 @@ test('the signing script refuses another key, changed files and facts that diffe
   };
   refused(/^Set SERVERDESK_RELEASE_KEY_FILE to the publisher private key file\./, {});
   refused(/^Usage: /, undefined, []);
-  refused(/has version 1\.2\.3, not 1\.2\.4/, undefined, ['1.2.4']);
+  refused(/is not for version 1\.2\.4\./, undefined, ['1.2.4']);
   const other = at('other.pem');
   await writeFile(other, pem(keyPair().privateKey));
   refused(/^The release signing key does not match lib\/release-publisher\.json\.$/m, { SERVERDESK_RELEASE_KEY_FILE: other });
@@ -266,11 +305,14 @@ test('the signing script refuses another key, changed files and facts that diffe
   refused(/does not match lib\/release-publisher\.json/);
   await put('lib/release-publisher.json', JSON.stringify({ publicKey: pem(keys.publicKey) }));
   const changed = async (changes, message) => { await put('.build/portal-artifact.json', JSON.stringify({ ...artifact, ...changes })); refused(message); };
-  for (const changes of [{ node: '24' }, { baseLevel: 2 }, { baseLevel: '1' }, { migrations: { count: 3, last: '0002_third.sql' } }, { migrations: { count: 2, last: '0001_other.sql' } }, { migrations: undefined }]) {
+  for (const changes of [{ node: '24' }, { baseLevel: 2 }, { migrations: { count: 3, last: '0002_third.sql' } }, { migrations: { count: 2, last: '0001_other.sql' } }]) {
     await changed(changes, /does not match the Node\.js version, the base level or the migrations of this checkout/);
   }
+  await changed({ baseLevel: '1' }, /is not valid: The base level/);
+  await changed({ migrations: undefined }, /is not valid: The migrations entry/);
   await changed({ size: 8 }, /does not match portal-artifact\.json/);
-  await changed({ name: '../key.pem' }, /does not describe/);
+  await changed({ name: '../key.pem' }, /is not valid: The portal package archive must have the name/);
+  for (const value of [null, undefined]) await changed({ image: value }, /^portal-artifact\.json names no image\. Bind the package to the pushed image first/);
   await changed({ platform: 'linux-arm64' }, /platform must be linux-x64/);
   await changed({ image: { name: `${image}:latest`, digest: imageDigest } }, /The image entry must be null or have/);
   await put('.build/portal-artifact.json', JSON.stringify(artifact));
@@ -359,7 +401,7 @@ test('the image-digest command prints the digest, and --check compares the image
       await bound(value);
       const [status, stdout, stderr] = await run('--version', version, '--check');
       assert.deepEqual([status, stdout], [1, '']);
-      assert.match(stderr, /^The build artifact names the image .+, but the registry has ghcr\.io\/nodiverna\/nodiverna@sha256:/);
+      assert.match(stderr, /^The build artifact names (?:no image|the image [^ ]+), but the registry has ghcr\.io\/nodiverna\/nodiverna@sha256:/);
     }
     await bound({ name: image, digest: imageDigest });
     digest = other;

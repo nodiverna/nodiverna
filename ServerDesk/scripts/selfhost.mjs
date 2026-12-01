@@ -120,7 +120,11 @@
  *
  * In the image, every command except secrets runs with the active update
  * package when there is one (runtime/launcher/dispatch.mjs, docs/self-hosting.md,
- * "Update packages"), so it matches the version that runs.
+ * "Update packages"), so it matches the version that runs. A package that a
+ * check refuses is ignored, and the image version runs the command. When a
+ * valid package cannot be used, for example because the disk is full, only
+ * migrate and backup run with the image version. Every other command stops
+ * with 1 and changes nothing.
  */
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';

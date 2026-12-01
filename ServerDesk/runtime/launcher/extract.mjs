@@ -33,7 +33,7 @@ export async function extractPackage({ package: selected, runDirectory, folder, 
       let output = '';
       child.stderr?.on('data', chunk => { output = (output + chunk).slice(-500); });
       const { code, error } = await closed;
-      if (error || code !== 0) throw new Error(`tar could not extract the package ${selected.version}: ${(error?.message ?? output.trim()) || `exit code ${code}`}`);
+      if (error || code !== 0) throw new Error(`tar could not extract the package ${selected.version}: ${(error?.message ?? output.trim().replace(/\s+/g, ' ')) || `exit code ${code}`}`);
     } finally { await archive.close(); }
     return target;
   } catch (error) {

@@ -255,7 +255,9 @@ jobs:
           path: ${{ runner.temp }}/portal-build
 
       # Copies only the two expected files of this version and refuses links and
-      # any other entry. The approver compares the values in the job summaries.
+      # any other entry. This job starts only after the approval and does not stop
+      # again before the signature: the approver examines the summary of publish
+      # first. The summary of this job is for a check afterwards.
       - name: Copy the expected build files
         working-directory: ServerDesk
         run: node scripts/portal-release.mjs stage --dir "$RUNNER_TEMP/portal-build" --version "$VERSION"
