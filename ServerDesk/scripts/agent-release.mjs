@@ -4,13 +4,16 @@ import { appendFileSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFi
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { agentProjectFile, readAgentProject } from './agent-project.mjs';
+import { latestReleaseTag } from './app-release.mjs';
 import { validateReleaseChangelog } from './release-changelog.mjs';
 import { agentReleaseFiles, verifyAgentRelease } from '../runtime/agent-release-verify.mjs';
+import { comparePortalVersions, firstPortalVersion, minPortalVersionOf } from '../runtime/portal-version.mjs';
 import { baseVersion, compareReleaseRank, devVersion, isBaseVersion, isDevVersion, isReleaseVersion } from '../runtime/release-version.mjs';
 
 // The agent release from the CI (.github/workflows/agent-release.yml).
-// The plan reads <Version> from the project file and stops when the tag
-// agent-vX.Y.Z exists. A run on dev plans the pre-release
+// The plan reads <Version> and <AgentMinPortalVersion> from the project file
+// (scripts/agent-project.mjs) and stops when the tag agent-vX.Y.Z exists. A run on dev plans the pre-release
 // agent-vX.Y.Z-dev.<sha7> with the first 7 characters of the commit SHA
 // (runtime/release-version.mjs); it needs no changelog file. verify checks a record from scripts/sign-agent-release.mjs
 // against the pinned publisher key, and assets collects the GitHub release files
@@ -18,32 +21,40 @@ import { baseVersion, compareReleaseRank, devVersion, isBaseVersion, isDevVersio
 // an origin), so the release assets are valid on every installation. The CI
 // never commits; portals import the release from GitHub or a folder.
 
-const projectFile = 'agent/v3/ServerDesk.Agent.csproj';
 /** The signed record of scripts/sign-agent-release.mjs. */
 export const signedRecordFile = '.build/agent-v3-release.json';
 const publicKeyFile = 'agent/v3/release-public.pem';
 
 /**
  * Plans one run of the agent workflow from the project file, the ref, the
- * commit SHA and the agent-v* tags only. Pure: the caller reads the file, the
- * SHA and the tags. main releases X.Y.Z. dev builds the pre-release
- * X.Y.Z-dev.<sha7>; its base X.Y.Z must not be released yet, because a dev build
- * ranks below the release of its base.
- * @param {{ csproj: string, ref: string, tags?: string[], sha?: string }} input
+ * commit SHA, the agent-v* tags and the portal tags vX.Y.Z only. Pure: the caller
+ * reads the file, the SHA and the tags. main releases X.Y.Z; a minimum portal
+ * version above 0.1.0 must be released as a portal already, so no portal is told
+ * to update to a version that does not exist. dev builds the pre-release
+ * X.Y.Z-dev.<sha7>, whatever the portal tags are; its base X.Y.Z must not be
+ * released yet, because a dev build ranks below the release of its base.
+ * @param {{ csproj: string, ref: string, tags?: string[], portalTags?: string[], sha?: string }} input
  * @returns {{ version: string, tag: string, release: boolean, prerelease: boolean }}
  */
-export function planAgentRelease({ csproj, ref, tags = [], sha }) {
-  const base = typeof csproj === 'string' ? /<Version>([^<]*)<\/Version>/.exec(csproj)?.[1] : undefined;
-  if (!base) throw new Error(`Agent version missing in ${projectFile}.`);
-  if (!isBaseVersion(base)) throw new Error(`Agent version "${base}" in ${projectFile} must be X.Y.Z.`);
+export function planAgentRelease({ csproj, ref, tags = [], portalTags = [], sha }) {
+  const { version: base, minPortalVersion } = readAgentProject(csproj);
   if (ref === 'refs/heads/main') {
-    const tag = `agent-v${base}`;
-    return { version: base, tag, release: !tags.includes(tag), prerelease: false };
+    const tag = `agent-v${base}`, release = !tags.includes(tag);
+    if (release) requireReleasedPortal(minPortalVersion, portalTags);
+    return { version: base, tag, release, prerelease: false };
   }
   if (ref !== 'refs/heads/dev') throw new Error(`Agent releases run only from main or dev (got ${ref}).`);
   const version = devVersion(base, sha), baseTag = `agent-v${base}`, tag = `agent-v${version}`;
   if (tags.includes(baseTag)) throw new Error(`Agent ${base} is already released as ${baseTag}. Increase <Version> on dev to build a dev release.`);
   return { version, tag, release: !tags.includes(tag), prerelease: true };
+}
+
+/** Stops a main release whose minimum portal version is above 0.1.0 and above every portal release. */
+function requireReleasedPortal(minPortalVersion, portalTags) {
+  if (minPortalVersion === firstPortalVersion) return;
+  const latest = latestReleaseTag(portalTags)?.tag.slice(1);
+  if (latest && comparePortalVersions(minPortalVersion, latest) !== 1) return;
+  throw new Error(`The agent needs portal ${minPortalVersion} (<AgentMinPortalVersion> in ${agentProjectFile}), but ${latest ? `the highest portal release is ${latest}` : 'there is no portal release yet'}. Release the portal first, then the agent.`);
 }
 
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -123,15 +134,17 @@ const changeLists = ({ features = [], fixes = [] }) => [
  * from an older agent also contains their changes. Only the first block is
  * signed; verify --check-notes computes the earlier blocks again from the same checkout. When
  * the notes are too long, the oldest versions go and a line names the directory.
- * The notes of a dev pre-release start with agentDevNotesLine; its earlier
- * changelogs are selected by the base X.Y.Z.
+ * The line after the agent version names the minimum portal version of the
+ * signed manifest (0.1.0 without the field). The notes of a dev pre-release
+ * start with agentDevNotesLine; its earlier changelogs are selected by the base
+ * X.Y.Z.
  * @param {{ manifest: string }} record
  * @param {{ version: string, features: string[], fixes: string[] }[]} [earlier]
  */
 export function agentReleaseNotes(record, earlier = []) {
   const manifest = JSON.parse(record.manifest);
   const current = [...(isDevVersion(manifest.version) ? [agentDevNotesLine(manifest.version)] : []),
-    `Windows agent ${manifest.version} (${manifest.arch}, protocol ${manifest.protocolVersion})`, ...changeLists(manifest.changelog ?? {})];
+    `Windows agent ${manifest.version} (${manifest.arch}, protocol ${manifest.protocolVersion})\nMinimum portal version: ${minPortalVersionOf(manifest)}`, ...changeLists(manifest.changelog ?? {})];
   const selected = isReleaseVersion(manifest.version) ? earlierSelection(earlier, manifest.version) : [];
   const notes = (entries, dropped) => [
     ...current,
@@ -242,12 +255,12 @@ function readJson(file) {
 }
 
 function plan(env) {
-  const csproj = readFileSync(projectFile, 'utf8');
+  const csproj = readFileSync(agentProjectFile, 'utf8');
   const ref = env.GITHUB_REF || git(['rev-parse', '--symbolic-full-name', 'HEAD'])[0] || '';
   // The commit of the run: a dev version carries its first 7 characters.
   const sha = env.GITHUB_SHA || git(['rev-parse', 'HEAD'])[0] || '';
-  const tags = git(['tag', '--list', 'agent-v*']);
-  const result = planAgentRelease({ csproj, ref, tags, sha });
+  const tags = git(['tag', '--list', 'agent-v*']), portalTags = git(['tag', '--list', 'v*']);
+  const result = planAgentRelease({ csproj, ref, tags, portalTags, sha });
   if (result.release && result.prerelease) {
     // A dev build needs no changelog; its notes list the earlier changelogs, so a bad one stops the run here.
     earlierAgentChangelogs('.', result.version);

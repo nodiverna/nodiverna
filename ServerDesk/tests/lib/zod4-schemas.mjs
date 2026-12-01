@@ -85,6 +85,8 @@ const sha='b'.repeat(64);
 const release={version:'4.20.0',protocolVersion:3,minProtocolVersion:3,os:['windows-server-2025'],arch:'x64',path:'/downloads/agent/4.20.0/agent.zip',sha256:sha,size:1024,
  exe:{path:'/downloads/agent/4.20.0/agent.exe',sha256:sha,size:2048,parts:[{path:'/downloads/agent/4.20.0/agent.exe.part1',sha256:sha,size:2048}]},changelog:{features:['New'],fixes:[]},createdAt:'2026-11-01T10:00:00.000Z'};
 check(manifestSchema.parse(release),release,'a release manifest parses unchanged');
+check(['0.1.0','0.0.1','12.34.56'].map(minPortalVersion=>manifestSchema.parse({...release,minPortalVersion}).minPortalVersion),['0.1.0','0.0.1','12.34.56'],'a release manifest with a minimum portal version X.Y.Z parses unchanged');
+for(const minPortalVersion of ['0.2.0-dev.abc1234','00.2.0','0.2.00','0.2','v0.2.0',' 0.2.0','0.2.0\n','',2,null,['0.2.0'],{}])check(ok(manifestSchema,{...release,minPortalVersion}),false,`minPortalVersion ${JSON.stringify(minPortalVersion)} is refused`);
 check(ok(manifestSchema,{...release,path:undefined,url:'https://downloads.example/agent.zip'}),true,'the older URL form still parses (the catalog refuses it itself)');
 check([ok(manifestSchema,{...release,extra:1}),ok(manifestSchema,{...release,createdAt:'2026-11-01'}),ok(manifestSchema,{...release,createdAt:'2026-11-01T10:00:00+02:00'}),ok(manifestSchema,{...release,url:'not a url'}),ok(manifestSchema,{...release,changelog:{features:[],fixes:[]}})],[false,false,false,false,false],'a release manifest with an unknown key, a bad createdAt, a bad URL or an empty changelog is refused');
 const exePath=pluginExePath('dhcp','1.2.0');

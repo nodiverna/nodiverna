@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { zipSync } from 'fflate';
+import { agentProjectFile, readAgentProject } from './agent-project.mjs';
 import { agentReleasePartEntries as partEntries } from '../runtime/agent-release-verify.mjs';
 import { buildVersion } from '../runtime/release-version.mjs';
 
@@ -11,8 +12,10 @@ const root=fileURLToPath(new URL('..',import.meta.url));
 const sdk=process.env.SERVERDESK_DOTNET??'dotnet';
 const smokeMode=process.env.SERVERDESK_AGENT_SMOKE_MODE??'native';
 if(!['native','managed'].includes(smokeMode))throw new Error('SERVERDESK_AGENT_SMOKE_MODE must be native or managed.');
-const projectVersion=fs.readFileSync(path.join(root,'agent/v3/ServerDesk.Agent.csproj'),'utf8').match(/<Version>(\d+\.\d+\.\d+(?:\.\d+)?)<\/Version>/)?.[1];
-if(!projectVersion)throw new Error('Native agent version missing.');
+// A missing or wrong <Version> or <AgentMinPortalVersion> stops the build here.
+// The signing step reads the minimum portal version from its own checkout, so
+// the artifact does not hold it.
+const {version:projectVersion}=readAgentProject(fs.readFileSync(path.join(root,agentProjectFile),'utf8'));
 // The Agent release workflow passes the version of its plan: the csproj
 // <Version>, or on dev that version plus -dev.<sha7>. dotnet publish gets the
 // suffix (ServerDeskDevSuffix, agent/BuildVersion.targets), so Program.Version

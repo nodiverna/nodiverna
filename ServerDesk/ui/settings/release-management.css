@@ -3,9 +3,9 @@
    keyframes of ui/styles/motion.css. */
 .sdx-release-source { animation: sdx-rise var(--sd-dur) var(--sd-ease-out) backwards; }
 .sdx-release-source-body { display: grid; gap: 16px; padding: 0 16px 16px; }
-/* The focal point: the state pill, then the failure notice. The pill fades its color on each poll. */
+/* The focal point: the state pill, then the failure notice. It and the status pill of a release fade their color when a poll changes the state. */
 .sdx-release-source-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.sdx-release-source-state .sdx-pill { transition: color var(--sd-dur-slow) var(--sd-ease-out), background-color var(--sd-dur-slow) var(--sd-ease-out); }
+:is(.sdx-release-source-state, .sdx-agent-releases, .sdx-release-details) .sdx-pill { transition: color var(--sd-dur-slow) var(--sd-ease-out), background-color var(--sd-dur-slow) var(--sd-ease-out); }
 .sdx-release-source-state[data-state="running"] .sdx-pill i { animation: sdx-pulse 1.6s ease-in-out infinite; }
 .sdx-release-source-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--sd-muted); font-size: 12.5px; }
 .sdx-release-source-note svg { flex: none; margin-top: 4px; }
@@ -15,7 +15,10 @@
 /* A release row: the icon tile, then the version or tag and its tags. A version stays on one line; only a name that
    is wider than its card breaks (break-word does not shrink the column to single characters). */
 .sdx-release-name { display: inline-flex; align-items: center; gap: var(--sd-space-2); max-width: 100%; }
-.sdx-release-source-warning { padding: 0 var(--sd-space-4) var(--sd-space-4); }
+/* A warning notice directly above a flush table. */
+.sdx-release-warning { padding: 0 var(--sd-space-4) var(--sd-space-4); }
+/* A portal version stays on one line. */
+.sdx-release-portal { white-space: nowrap; }
 .sdx-release-source-deleted { padding: var(--sd-space-4); }
 /* The cards do not touch the head of the open disclosure. */
 .sdx-release-source-deleted .sdx-table-wrap-cards { margin-top: var(--sd-space-3); }
@@ -35,4 +38,4 @@
 .sdx-release-changelog li { overflow-wrap: anywhere; }
 .sdx-release-changelog p, .sdx-release-nolog { margin: 0; color: var(--sd-muted); font-size: 12.5px; }
 .sdx-release-sha code { overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) { .sdx-release-source, .sdx-release-source-state .sdx-pill i { animation: none; } .sdx-release-source-state .sdx-pill { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .sdx-release-source, .sdx-release-source-state .sdx-pill i { animation: none; } :is(.sdx-release-source-state, .sdx-agent-releases, .sdx-release-details) .sdx-pill { transition: none; } }

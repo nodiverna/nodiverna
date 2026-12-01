@@ -5,6 +5,7 @@ import publisher from '../../release-publisher.json';
 import {changelogSchema,manifestSchema} from '../../../runtime/release-schema.mjs';
 import {isReleaseDownloadPath,releaseFileEntries,releaseManifestForm} from '../../../runtime/release-manifest.mjs';
 import {compareReleaseRank,isDevVersion} from '../../../runtime/release-version.mjs';
+import {minPortalVersionOf,portalBuild,portalTooOld} from '../../../runtime/portal-version.mjs';
 import {commitAll,db,jsonText,sql,type Queryable} from '../db';
 import type {SqlGuard} from '../identity/access';
 // The catalog of agent releases. The import (runtime/release-import.mjs) is
@@ -14,7 +15,11 @@ import type {SqlGuard} from '../identity/access';
 // be installed and deployed from this portal. A dev build (X.Y.Z-dev.<sha7>,
 // runtime/release-version.mjs) is listed with dev true but never becomes the
 // latest release: new installations, the bootstrap and the EXE download never
-// use one. A delete (release-deletion.ts) removes the rows; agent_release_states
+// use one. The same holds for a release that needs a newer portal (portalTooOld):
+// it is stored and listed, but no update, installation or deploy uses it. The
+// minimum comes from the signed manifest and is compared with the version that
+// runs now (runtime/portal-version.mjs), never stored, so a portal update makes
+// the release usable without a new import. A delete (release-deletion.ts) removes the rows; agent_release_states
 // holds only the deactivated releases.
 // Generated alongside the native Agent's embedded release-public.pem. No
 // runtime configuration can replace this trust pin.
@@ -23,8 +28,8 @@ export const releasePublicKey:string=publisher.publicKey;
 export {manifestSchema};
 export type ReleaseManifest=z.infer<typeof manifestSchema>;
 export type Release={id:string;version:string;manifest:string;signature:string;sha256:string;size:number;createdAt:number};
-/** dev: a dev pre-release X.Y.Z-dev.<sha7>; it is never latest. */
-export type ReleaseSummary=Release&{active:boolean;latest:boolean;dev:boolean;changelog:z.infer<typeof changelogSchema>|null};
+/** dev: a dev pre-release X.Y.Z-dev.<sha7>; it is never latest. portalTooOld: it needs a newer portal (minPortalVersion); never latest either. */
+export type ReleaseSummary=Release&{active:boolean;latest:boolean;dev:boolean;minPortalVersion:string;portalTooOld:boolean;changelog:z.infer<typeof changelogSchema>|null};
 /** The signed envelope of one release: the path form, valid on every origin. */
 export type ReleaseEnvelopes={path:Release};
 type FileRow={release_id:string;path:string;size:number|string;sha256:string};
@@ -66,15 +71,21 @@ function newest(left:Release,right:Release){return (compareReleaseRank(right.ver
 /**
  * The catalog: the stored releases whose signature verifies and whose files
  * are all served, the highest rank first. The latest release is the active one
- * with the highest rank that is not a dev build (ties: the newest). A delete
- * reads it in its own transaction (`database`).
+ * with the highest rank that is not a dev build and that this portal is new
+ * enough for (ties: the newest). A delete reads it in its own transaction
+ * (`database`).
  */
 export async function releases(database:Queryable=db()):Promise<ReleaseSummary[]>{
  const rows=(await database.query<Release>(sql`SELECT ${releaseColumns} FROM agent_releases r ORDER BY r.created_at DESC LIMIT 100`)).map(toRelease);
  const files=await fileRows(database,rows.map(row=>row.id));
  const disabled=new Set((await database.query<{release_id:string}>(sql`SELECT release_id FROM agent_release_states`)).map(row=>row.release_id));
- const catalog=rows.flatMap(release=>{const manifest=listable(release,files.get(release.id)??[]);return manifest?[{...release,active:!disabled.has(release.id),latest:false,dev:isDevVersion(release.version),changelog:manifest.changelog??null}]:[];}).sort(newest);
- const latest=catalog.find(release=>release.active&&!release.dev);if(latest)latest.latest=true;return catalog;
+ const build=portalBuild();
+ const catalog=rows.flatMap(release=>{
+  const manifest=listable(release,files.get(release.id)??[]);if(!manifest)return [];
+  const minPortalVersion=minPortalVersionOf(manifest);
+  return [{...release,active:!disabled.has(release.id),latest:false,dev:isDevVersion(release.version),minPortalVersion,portalTooOld:portalTooOld(minPortalVersion,build),changelog:manifest.changelog??null}];
+ }).sort(newest);
+ const latest=catalog.find(release=>release.active&&!release.dev&&!release.portalTooOld);if(latest)latest.latest=true;return catalog;
 }
 /** A stored release of either kind; verified: it passes the checks of its catalog. */
 export type StoredReleaseCheck={id:string;version:string;createdAt:number;verified:boolean};
@@ -83,7 +94,7 @@ export async function checkedReleases():Promise<StoredReleaseCheck[]>{
  const rows=(await db().query<Release>(sql`SELECT ${releaseColumns} FROM agent_releases r`)).map(toRelease),files=await fileRows(db(),rows.map(row=>row.id));
  return rows.map(release=>({id:release.id,version:release.version,createdAt:release.createdAt,verified:listable(release,files.get(release.id)??[])!==null}));
 }
-/** The latest release of the catalog (never a dev build), or null when there is none. */
+/** The latest release of the catalog (never a dev build, never one that needs a newer portal), or null when there is none. */
 export async function latestRelease():Promise<Release|null>{
  const latest=(await releases()).find(release=>release.latest);if(!latest)return null;
  return {id:latest.id,version:latest.version,manifest:latest.manifest,signature:latest.signature,sha256:latest.sha256,size:latest.size,createdAt:latest.createdAt};
@@ -111,15 +122,18 @@ export function bootstrapLatestRelease():Promise<Release|null>{
 export function clearBootstrapRelease():void{bootstrapRelease=null;}
 /**
  * One release with its signed envelope, for the deploy. A release that the
- * catalog does not list is not found; a disabled one is gone.
+ * catalog does not list is not found; a disabled one is gone; one that needs a
+ * newer portal answers portalTooOld with its minimum version.
  */
 export async function releaseEnvelopes(id:string):Promise<ReleaseEnvelopes&{release:Release}>{
  const disabled=await db().one(sql`SELECT release_id FROM agent_release_states WHERE release_id=${id}`);
  // Campaign identities remain resolvable after they leave the newest-100 list.
  const stored=await db().one<Release>(sql`SELECT ${releaseColumns} FROM agent_releases r WHERE r.id=${id}`);
- const release=stored?toRelease(stored):null;
- if(!release||!listable(release,(await fileRows(db(),[id])).get(id)??[]))throw new HttpError('apiError.release.notFound');
+ const release=stored?toRelease(stored):null,manifest=release&&listable(release,(await fileRows(db(),[id])).get(id)??[]);
+ if(!release||!manifest)throw new HttpError('apiError.release.notFound');
  if(disabled)throw new HttpError('apiError.release.disabled');
+ const minimum=minPortalVersionOf(manifest);
+ if(portalTooOld(minimum))throw new HttpError('apiError.release.portalTooOld',{version:minimum});
  return {release,path:release};
 }
 export async function releaseById(id:string):Promise<Release>{return (await releaseEnvelopes(id)).release;}

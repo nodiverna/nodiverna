@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { agentReleaseFiles, agentReleasePartEntries, agentReleasePartSize, verifyAgentRelease } from '../runtime/agent-release-verify.mjs';
+import { isBaseVersion } from '../runtime/release-version.mjs';
 
 // A throwaway test publisher for the signed update path. It never changes the
 // runtime configuration: the pin of a portal stays a build-time constant.
@@ -18,15 +19,18 @@ import { agentReleaseFiles, agentReleasePartEntries, agentReleasePartSize, verif
 //                          (pnpm test:http sets it for its copy), and
 //                          tests/repo/release-publisher-pin.mjs fails on a committed test pin.
 //   release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>]
+//           [--min-portal-version X.Y.Z]
 //                          writes a synthetic release folder with the five asset
 //                          names of the CI, signed with the key. It imports with
 //                          selfhost.mjs import-release on a portal pinned to that key.
+//                          The minimum portal version goes into the manifest as given,
+//                          also 0.1.0; without the option the manifest has no such field.
 // Both commands refuse a key file below a .data/ directory and a key whose
 // public key is the production publisher, so the production key
 // (.data/release-private.pem) cannot be used by mistake.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>]';
+const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>] [--min-portal-version X.Y.Z]';
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 export const testPublisherWarning = 'This tree now trusts a test publisher. Never commit it.';
 /** The default EXE size: one byte over 20 MiB, so the EXE has two parts. */
@@ -128,7 +132,7 @@ function zipOne(name, bytes) {
  * verifyAgentRelease against the key's own public key.
  * @returns {{ version: string, id: string, directory: string, files: Record<string, string> }}
  */
-export function writeTestRelease({ key, out, version, exeSize = defaultExeSize, tree = root, now = Date.now(), productionFingerprint = productionPublisherFingerprint }) {
+export function writeTestRelease({ key, out, version, exeSize = defaultExeSize, minPortalVersion, tree = root, now = Date.now(), productionFingerprint = productionPublisherFingerprint }) {
   const file = assertTestKeyPath(key);
   if (!existsSync(file)) throw new TestPublisherError(`${file} does not exist. Create it with: node scripts/test-publisher.mjs pin --key ${key}`);
   assertNotProductionKey(key, readKey(file), productionFingerprint);
@@ -136,6 +140,7 @@ export function writeTestRelease({ key, out, version, exeSize = defaultExeSize, 
   const release = version ?? /<Version>([^<]*)<\/Version>/.exec(readFileSync(path.join(tree, 'agent', 'v3', 'ServerDesk.Agent.csproj'), 'utf8'))?.[1];
   if (!release || !semver.test(release)) throw new TestPublisherError(`The version "${release}" must be X.Y.Z.`);
   if (!Number.isSafeInteger(exeSize) || exeSize < 1 || exeSize > 250000000) throw new TestPublisherError('--exe-size must be a whole number of bytes from 1 to 250000000.');
+  if (minPortalVersion !== undefined && !isBaseVersion(minPortalVersion)) throw new TestPublisherError(`--min-portal-version "${minPortalVersion}" must be X.Y.Z.`);
   const privateKey = readKey(file), publicKeyPem = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString();
   const names = agentReleaseFiles(release);
   const exe = crypto.randomBytes(exeSize), zip = zipOne('ServerDesk.Agent.exe', exe);
@@ -143,7 +148,7 @@ export function writeTestRelease({ key, out, version, exeSize = defaultExeSize, 
   const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const zipParts = agentReleasePartEntries(zip, names.zip), exeParts = agentReleasePartEntries(exe, names.exe);
   const manifest = JSON.stringify({
-    version: release, protocolVersion: 3, minProtocolVersion: 3, os: ['Windows Server 2022', 'Windows Server 2025', 'Windows 11 Pro', 'Windows 11 Enterprise'], arch: 'x64',
+    version: release, protocolVersion: 3, minProtocolVersion: 3, ...(minPortalVersion === undefined ? {} : { minPortalVersion }), os: ['Windows Server 2022', 'Windows Server 2025', 'Windows 11 Pro', 'Windows 11 Enterprise'], arch: 'x64',
     path: `/downloads/${names.zip}`, sha256: sha256(zip), size: zip.length, layout: 'single-exe',
     exe: { path: `/downloads/${names.exe}`, sha256: sha256(exe), size: exe.length, ...(exeParts.length ? { parts: exeParts.map(({ path: entry, sha256: hash, size }) => ({ path: entry, sha256: hash, size })) } : {}) },
     ...(zipParts.length ? { parts: zipParts.map(({ path: entry, sha256: hash, size }) => ({ path: entry, sha256: hash, size })) } : {}),
@@ -160,10 +165,10 @@ export function writeTestRelease({ key, out, version, exeSize = defaultExeSize, 
 }
 
 function cli(argv) {
-  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { key: { type: 'string' }, out: { type: 'string' }, version: { type: 'string' }, 'exe-size': { type: 'string' } } });
+  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true, options: { key: { type: 'string' }, out: { type: 'string' }, version: { type: 'string' }, 'exe-size': { type: 'string' }, 'min-portal-version': { type: 'string' } } });
   const [command, ...rest] = positionals;
   if (rest.length || !values.key) throw new TestPublisherError(usage);
-  if (command === 'pin' && !values.out && !values.version && !values['exe-size']) {
+  if (command === 'pin' && !values.out && !values.version && !values['exe-size'] && values['min-portal-version'] === undefined) {
     const fingerprint = pinTestPublisher({ key: values.key });
     console.log(`Test publisher public-key SHA-256: ${fingerprint}`);
     console.warn(testPublisherWarning);
@@ -171,7 +176,7 @@ function cli(argv) {
   }
   if (command === 'release' && values.out) {
     const exeSize = values['exe-size'] === undefined ? defaultExeSize : /^\d+$/.test(values['exe-size']) ? Number(values['exe-size']) : NaN;
-    console.log(JSON.stringify(writeTestRelease({ key: values.key, out: values.out, version: values.version, exeSize })));
+    console.log(JSON.stringify(writeTestRelease({ key: values.key, out: values.out, version: values.version, exeSize, minPortalVersion: values['min-portal-version'] })));
     return;
   }
   throw new TestPublisherError(usage);

@@ -1,7 +1,7 @@
 // The throwaway test publisher (scripts/test-publisher.mjs): pin rewrites the
 // pin files and installer anchors of a copy of the tree consistently and
 // creates the key once; release writes a signed release folder that the
-// import accepts with that key; keys below .data/, the production key and a
+// import accepts with that key, with the given minimum portal version or none; keys below .data/, the production key and a
 // tree inside a git work tree without the copy mark are refused.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -93,6 +93,25 @@ test('release writes the five asset names in the path form, signed and checked w
   assert.equal(JSON.parse(JSON.parse(await readFile(path.join(small, agentReleaseFiles(csproj).record), 'utf8')).manifest).exe.parts, undefined);
 }));
 
+test('release writes the minimum portal version exactly as given, none without the option, and refuses any other form', () => copy(async ({ directory, copyRoot, cli }) => {
+  const key = path.join(directory, 'test-publisher.pem'), out = path.join(directory, 'release');
+  assert.equal(cli(['pin', '--key', key]).status, 0);
+  const publicKeyPem = JSON.parse(await readFile(path.join(copyRoot, 'lib', 'release-publisher.json'), 'utf8')).publicKey;
+  const run = (...extra) => cli(['release', '--key', key, '--out', out, '--version', '4.90.0', '--exe-size', '64', ...extra]);
+  for (const value of [undefined, '0.1.0', '0.0.1', '0.2.0', '1.10.0']) {
+    const written = run(...(value === undefined ? [] : ['--min-portal-version', value]));
+    assert.equal(written.status, 0, written.stderr);
+    const manifest = verifyAgentRelease({ record: JSON.parse(await readFile(path.join(out, agentReleaseFiles('4.90.0').record), 'utf8')), publicKeyPem, version: '4.90.0' });
+    assert.deepEqual([Object.hasOwn(manifest, 'minPortalVersion'), manifest.minPortalVersion], [value !== undefined, value]);
+  }
+  await rm(out, { recursive: true });
+  for (const value of ['', '0.2', '00.2.0', '0.2.0-dev.abc1234', 'v0.2.0', ' 0.2.0', 'dev']) {
+    const refused = run(`--min-portal-version=${value}`);
+    assert.deepEqual([refused.status, refused.stderr.trim()], [1, `--min-portal-version "${value}" must be X.Y.Z.`], value);
+  }
+  assert.equal(existsSync(out), false, 'nothing is written');
+}));
+
 test('both commands refuse a key below .data/ and wrong arguments', () => copy(async ({ directory, copyRoot, cli }) => {
   const message = file => `${file} is below a .data/ directory. The test publisher never uses the production key .data/release-private.pem; pass a key file outside .data/.`;
   await mkdir(path.join(copyRoot, '.data'));
@@ -108,8 +127,8 @@ test('both commands refuse a key below .data/ and wrong arguments', () => copy(a
   assert.equal(existsSync(path.join(directory, 'other')), false, 'no key is created below .data/');
   assert.equal(existsSync(path.join(directory, 'out')), false);
   assert.equal(await readFile(path.join(copyRoot, 'lib', 'release-publisher.json'), 'utf8'), before, 'the pin stays');
-  const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>]';
-  for (const args of [[], ['pin'], ['release', '--key', path.join(directory, 'k.pem')], ['publish', '--key', path.join(directory, 'k.pem')]]) {
+  const usage = 'Usage: node scripts/test-publisher.mjs pin --key <file> | release --key <file> --out <dir> [--version X.Y.Z] [--exe-size <bytes>] [--min-portal-version X.Y.Z]';
+  for (const args of [[], ['pin'], ['pin', '--key', path.join(directory, 'k.pem'), '--min-portal-version', '0.2.0'], ['release', '--key', path.join(directory, 'k.pem')], ['publish', '--key', path.join(directory, 'k.pem')]]) {
     const failed = cli(args);
     assert.deepEqual([failed.status, failed.stderr.trim()], [1, usage], args.join(' '));
   }

@@ -3824,6 +3824,7 @@ const en = {
   'releases.platform': 'Windows x64',
   'releases.col.version': 'Version',
   'releases.col.status': 'Status',
+  'releases.col.minPortal': 'Minimum portal',
   'releases.col.size': 'Size',
   'releases.col.platform': 'Platform',
   'releases.signature': 'Signature',
@@ -3848,6 +3849,13 @@ const en = {
   'releases.registered': 'Registered',
   'releases.signed': 'Signed',
   'releases.available': 'Available for updates',
+  'releases.portalTooOld': 'Portal too old',
+  'releases.portalTooOldHint': 'This portal runs version {current}. Update it to {version} or later to use this release.',
+  'releases.portalNotCompared': 'This portal does not run a released version ({current}), so Nodiverna cannot check the minimum version.',
+  'releases.portalTooOldNotice': {
+    one: '{count} agent release needs a newer portal version. Update this portal from {current} to {version} or later to use it.',
+    other: '{count} agent releases need a newer portal version. Update this portal from {current} to {version} or later to use all of them.',
+  },
   'releases.emptyTitle': 'No agent releases yet',
   'releases.emptyOwner': 'Select “Check now” above to import the newest release from GitHub. Without internet access, import a release folder with selfhost.mjs import-release.',
   'agentUpdates.agentVersion': 'Agent {version}',
@@ -3897,6 +3905,7 @@ const en = {
   'releaseSource.emptyBody': 'Select “Check now” to look for releases on GitHub, or choose “Import again” for a deleted release.',
   'help.releases.tip1': 'New agent releases come from GitHub. They appear in the catalog after the daily cleanup or after you select “Check now” at the top of the page.',
   'help.releases.tip2': 'An imported release reaches devices only when you start an update with “Agent updates” in “All devices”. To deactivate or delete an agent release, open its row menu. Deleted releases stay out of later checks until you choose “Import again”.',
+  'help.releases.minPortal': '“Minimum portal” is the oldest portal version that works with an agent release. If your portal is older, update it before you use the release.',
   'help.doc.releases': 'Agent releases from GitHub',
 
   // Fleet agent updates (ui/devices/fleet/fleet-agent-updates.tsx)

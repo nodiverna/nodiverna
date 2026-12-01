@@ -98,6 +98,9 @@ internal static class NativeInstallerTests
         bool needsExe = false;
         try { AgentUpdater.VerifyManifest(devWithoutExe, Sign(devWithoutExe), origin, trust); } catch (InvalidDataException) { needsExe = true; }
         if (!needsExe || devWithoutExe == devForm) throw new Exception("A dev 4.x release without the single-EXE layout was accepted.");
+        // The portal reads minPortalVersion from a signed manifest; the agent accepts the field and does not use it.
+        string minPortal = pathForm.Replace("\"minProtocolVersion\":3,", "\"minProtocolVersion\":3,\"minPortalVersion\":\"0.2.0\",", StringComparison.Ordinal);
+        if (minPortal == pathForm || AgentUpdater.VerifyManifest(minPortal, Sign(minPortal), origin, trust)["version"]!.GetValue<string>() != "4.12.0") throw new Exception("A signed release manifest with minPortalVersion was refused.");
         VerifyUpdateRanks();
         Console.WriteLine("Release manifest tests passed: path form resolves against the registered origin, absolute form on that origin, unsafe paths, foreign origins, mixed forms and changed bytes refused.");
     }

@@ -36,8 +36,11 @@ const port = await freePort();
 // An empty PostgreSQL test database for the portal; it is dropped at the end.
 const target = await createTestDatabase({ template: false });
 const origin = `http://localhost:${port}`;
+// The version of the portal comes from SERVERDESK_VERSION, as the image sets it, not from package.json.
+const portalVersion = '12.34.56';
 const configuration = {
   ...process.env,
+  SERVERDESK_VERSION: portalVersion,
   // Requests use a loopback socket; application origin remains HTTPS so the
   // real signed-release and Secure-cookie policies are exercised unchanged.
   SITE_ORIGIN: 'https://portal.test',
@@ -372,8 +375,7 @@ try {
   const usageResponse = await call('/api/usage-data');
   assert.equal(usageResponse.headers.get('cache-control'), 'no-store');
   const usage = await accepted(usageResponse, 'owner usage data');
-  const portalVersion = JSON.parse(await readFile('package.json', 'utf8')).version;
-  assert.deepEqual([Object.keys(usage)[0], usage.enabled, usage.consent, usage.server, usage.payload.version], ['enabled', false, null, 'none', portalVersion], 'off, undecided, no usage data server, the version of package.json');
+  assert.deepEqual([Object.keys(usage)[0], usage.enabled, usage.consent, usage.server, usage.payload.version], ['enabled', false, null, 'none', portalVersion], 'off, undecided, no usage data server, the version of SERVERDESK_VERSION');
   assert.deepEqual(Object.keys(usage.payload), ['schema', 'instanceId', 'version', 'deviceCount'], 'the payload has exactly four keys');
   assert.equal('decidedBy' in usage, false, 'the deciding account stays on the server');
   const declined = await call('/api/usage-data', { action: 'set', enabled: false, revision: usage.revision });

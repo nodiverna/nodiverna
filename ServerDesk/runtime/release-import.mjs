@@ -10,8 +10,8 @@ import { sql } from './database.mjs';
 import { pluginImportAuditActions, releaseImportAuditActions } from './audit-actions.mjs';
 import { isReleaseDownloadPath, releaseFileEntries } from './release-manifest.mjs';
 import { manifestSchema, pluginManifestSchema } from './release-schema.mjs';
+import { portalVersion } from './portal-version.mjs';
 import { baseVersionSource, devSuffixSource } from './release-version.mjs';
-import { portalVersion } from './usage-report.mjs';
 
 /**
  * Agent releases from GitHub (docs/self-hosting.md, "Agent releases from

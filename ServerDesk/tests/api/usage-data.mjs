@@ -29,7 +29,8 @@ const check=(value,expected,label)=>{assert.deepEqual(value,expected,label);chec
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 try{
  const day=86_400_000,time=Date.now(),clock={now:time},uuid=()=>crypto.randomUUID();
- const version=JSON.parse(readFileSync('package.json','utf8')).version;
+ // The version comes from SERVERDESK_VERSION, not from package.json.
+ const version='12.34.56';process.env.SERVERDESK_VERSION=version;
  const text={
   ownerOnly:serverText('apiError.settings.ownerOnly'),
   invalid:serverText('apiError.settings.usageInvalid'),
