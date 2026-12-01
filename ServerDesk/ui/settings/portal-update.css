@@ -9,7 +9,10 @@
 .sdx-portal-answer { display: flex; align-items: flex-start; gap: var(--sd-space-3); min-width: 0; }
 .sdx-portal-answer > div { display: grid; justify-items: start; gap: var(--sd-space-2); min-width: 0; }
 .sdx-portal-answer .sdx-pill { transition: color var(--sd-dur-slow) var(--sd-ease-out), background-color var(--sd-dur-slow) var(--sd-ease-out); }
-:is(.sdx, .sdx-layer) .sdx-portal-versions { margin: 0; font-size: 22px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+/* More specific than the 12px of .mono in console.css, whatever sheet loads last. */
+:is(.sdx, .sdx-layer) .sdx-portal-answer .sdx-portal-versions { margin: 0; font-size: 22px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+/* The three facts are one row: no divider below them. At 760px or narrower they are a list and keep it. */
+@media (min-width: 761px) { :is(.sdx, .sdx-layer) .sdx-portal-state .sdx-facts > div { border-bottom: 0; } }
 .sdx-portal-note { margin: 0; color: var(--sd-muted); font-size: 12px; }
 /* The name of a release and its step; the step wraps as a whole. */
 .sdx-portal-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sd-space-2); min-width: 0; }

@@ -231,6 +231,9 @@ test('the styles use tokens, keep versions whole, break long text and stop motio
  const css=fs.readFileSync('ui/settings/portal-update.css','utf8');
  assert.doesNotMatch(css,/#[0-9a-f]{3,8}\b|rgba?\(|@keyframes|(?<!max-)width: ?\d{3}/i,'no own color, keyframe or fixed width');
  assert.match(css,/\.sdx-portal-version, \.sdx-portal-versions > span \{ white-space: nowrap; \}/);
+ // Three classes beat the two of the 12px rule for .mono, whatever sheet loads last.
+ assert.match(css,/:is\(\.sdx, \.sdx-layer\) \.sdx-portal-answer \.sdx-portal-versions \{[^}]*font-size: 22px;/,'the version line is the focal point');
+ assert.match(fs.readFileSync('ui/styles/console.css','utf8'),/^:is\(\.sdx, \.sdx-layer\) \.mono \{[^}]*font-size: 12px;/m);
  assert.match(css,/\.sdx-release-notes \{[^}]*overflow-wrap: anywhere;/);
  for(const grid of ['sdx-portal-update','sdx-portal-state-body','sdx-portal-notes','sdx-portal-steps','sdx-release-notes'])assert.match(css,new RegExp(`\\.${grid} \\{ display: grid; grid-template-columns: minmax\\(0, 1fr\\);`),`${grid}: a long command or address cannot widen it`);
  assert.match(css,/@media \(prefers-reduced-motion: reduce\) \{ \.sdx-portal-answer \.sdx-pill \{ transition: none; \} \}/);
