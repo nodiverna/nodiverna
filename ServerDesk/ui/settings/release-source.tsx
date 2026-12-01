@@ -68,17 +68,19 @@ export function ReleaseSource({source,now,onDevBuilds,devBuildsBusy=false,busy=f
  const t=useT(),[locale]=useLocale(),[deletedOpen,setDeletedOpen]=useState(false),[importsPage,setImportsPage]=useState(1),[deletedPage,setDeletedPage]=useState(1);
  // Clamped on every render, so a delete or an import never leaves an empty page.
  const shownImports=pageWindow(importsPage,releasePageSize,source.imports.length),shownDeleted=pageWindow(deletedPage,releasePageSize,source.deleted.length);
+ // Only with a second page: the table shows its foot bar whenever it gets a pagination.
+ const paging=(shown:{page:number;pages:number},total:number,onPage:(page:number)=>void)=>shown.pages>1?{page:shown.page,pageSize:releasePageSize,total,onPage}:undefined;
  const unverified=source.imports.filter(row=>!row.verified).length;
  const lastCheck=source.lastFinishedAt??source.lastStartedAt;
  const name=(row:NamedRow,icon?:LucideIcon,tone?:IconTone,state?:ReactNode)=><span className="sdx-release-name">{icon&&<IconTile icon={icon} tone={tone} size="sm"/>}<span className="sdx-release-version"><span className="mono">{releaseLabel(row)}</span>{row.kind==='plugin'&&<span className="sdx-tag">{t('releaseSource.extensionTag')}</span>}{isDevVersion(row.version)&&<DevBuildTag/>}{state}</span></span>;
  const time=(at:number)=><span className="mono sdx-muted-cell" title={exactTime(at,locale)}>{relativeTime(at,now,locale)}</span>;
  const failures:DataColumn<ReleaseFailureRow>[]=[
-  {id:'version',label:t('releaseSource.col.version'),primary:true,wrap:true,cell:row=>name(row,AlertTriangle,'danger')},
+  {id:'version',label:t('releaseSource.col.version'),primary:true,cell:row=>name(row,AlertTriangle,'danger')},
   {id:'details',label:t('releaseSource.col.details'),wrap:true,cell:row=>row.reason?serverMessageText(row.reason,t):EMPTY_VALUE},
-  {id:'checked',label:t('releaseSource.col.checked'),cell:row=>time(row.attemptedAt)},
+  {id:'checked',label:t('releaseSource.col.checked'),width:112,cell:row=>time(row.attemptedAt)},
  ];
  const imports:DataColumn<ReleaseImportRow>[]=[
-  {id:'version',label:t('releaseSource.col.version'),primary:true,wrap:true,cell:row=>row.verified?name(row,PackageCheck,'success'):name(row,AlertTriangle,'warning',<StatusPill kind="warning" size="sm">{t('releaseSource.unverified')}</StatusPill>)},
+  {id:'version',label:t('releaseSource.col.version'),primary:true,cell:row=>row.verified?name(row,PackageCheck,'success'):name(row,AlertTriangle,'warning',<StatusPill kind="warning" size="sm">{t('releaseSource.unverified')}</StatusPill>)},
   {id:'source',label:t('releaseSource.source'),cell:row=>row.source===null?EMPTY_VALUE:t(row.source==='folder'?'releaseSource.origin.folder':'releaseSource.origin.github')},
   {id:'imported',label:t('extensions.releases.col.imported'),cell:row=>time(row.importedAt)},
   {id:'actions',label:t('fleet.col.actions'),hideLabel:true,className:'sdx-col-actions',align:'end',cell:row=>{
@@ -87,7 +89,7 @@ export function ReleaseSource({source,now,onDevBuilds,devBuildsBusy=false,busy=f
   }},
  ];
  const deleted:DataColumn<ReleaseDeletedRow>[]=[
-  {id:'version',label:t('releaseSource.col.version'),primary:true,wrap:true,cell:row=>name(row)},
+  {id:'version',label:t('releaseSource.col.version'),primary:true,cell:row=>name(row)},
   {id:'deleted',label:t('releaseSource.deletedAt'),cell:row=>time(row.deletedAt)},
   {id:'actions',label:t('fleet.col.actions'),hideLabel:true,className:'sdx-col-actions',align:'end',cell:row=>row.reimportRequested
    ?<StatusPill kind="waiting">{t('releaseSource.reimportRequested')}</StatusPill>
@@ -106,22 +108,22 @@ export function ReleaseSource({source,now,onDevBuilds,devBuildsBusy=false,busy=f
      {onDevBuilds&&<Switch label={t('releaseSource.devBuilds.label')} hint={t('releaseSource.devBuilds.hint')} checked={source.devBuilds} busy={devBuildsBusy} onChange={onDevBuilds}/>}
      <p className="sdx-release-source-note"><Info size={14} aria-hidden/>{t('releaseSource.noRollout')}</p>
     </div>
-    {source.failures.length>0&&<div data-focus-section="">
+    {source.failures.length>0&&<div className="sdx-release-source-list" data-focus-section="">
      <h3 className="sdx-release-source-heading" tabIndex={-1}>{t('releaseSource.failures')}</h3>
      <DataTable<ReleaseFailureRow> columns={failures} rows={source.failures} rowKey={row=>row.tag} label={t('releaseSource.failuresCaption')} variant="flush" cards entranceId="release-source-failures"
       empty={{icon:PackageCheck,title:t('releaseSource.failures')}}/>
     </div>}
-    <div data-focus-section="">
+    <div className="sdx-release-source-list" data-focus-section="">
      <h3 className="sdx-release-source-heading" tabIndex={-1}>{t('releaseSource.imports')}</h3>
      {unverified>0&&<div className="sdx-release-source-warning"><Notice tone="warning" icon={AlertTriangle}>{t('releaseSource.unverifiedNotice',{count:unverified})}</Notice></div>}
      <DataTable<ReleaseImportRow> columns={imports} rows={source.imports.slice(shownImports.from,shownImports.to)} rowKey={row=>`${row.kind}:${row.releaseId}`} label={t('releaseSource.importsCaption')} variant="flush" cards entranceId="release-source-imports"
-      pagination={{page:shownImports.page,pageSize:releasePageSize,total:source.imports.length,onPage:setImportsPage}}
+      pagination={paging(shownImports,source.imports.length,setImportsPage)}
       empty={{icon:CloudDownload,title:t('releaseSource.emptyTitle'),children:t('releaseSource.emptyBody')}}/>
     </div>
     {source.deleted.length>0&&<div className="sdx-release-source-deleted" data-focus-section="">
      <Disclosure icon={Trash2} title={t('releaseSource.deleted')} hint={t('releaseSource.deletedHint')} open={deletedOpen} onOpenChange={setDeletedOpen}>
       <DataTable<ReleaseDeletedRow> columns={deleted} rows={source.deleted.slice(shownDeleted.from,shownDeleted.to)} rowKey={row=>row.tag} label={t('releaseSource.deleted')} variant="flush" cards entranceId="release-source-deleted"
-       pagination={{page:shownDeleted.page,pageSize:releasePageSize,total:source.deleted.length,onPage:setDeletedPage}}
+       pagination={paging(shownDeleted,source.deleted.length,setDeletedPage)}
        empty={{icon:Trash2,title:t('releaseSource.deleted')}}/>
      </Disclosure>
     </div>}

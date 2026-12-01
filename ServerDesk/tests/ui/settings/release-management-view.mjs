@@ -312,7 +312,7 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  let imports=Array.from({length:61},(_,n)=>imported(`agent-v5.0.${n}`,n?{}:{verified:false})),deleted=Array.from({length:31},(_,n)=>removed(`agent-v6.0.${n}`));
  const ui=harness({get:async()=>({releases,source:view({imports,deleted})})});await ui.settle();
  const poll=async()=>{[...ui.intervals.values()][0].fn();await ui.settle();};
- const state=table=>[table.props.pagination.page,table.props.pagination.pageSize,table.props.pagination.total,table.props.rows[0]?.tag,table.props.rows.length];
+ const state=table=>[table.props.pagination?.page,table.props.pagination?.pageSize,table.props.pagination?.total,table.props.rows[0]?.tag,table.props.rows.length];
  check([state(ui.imports()),state(ui.deleted())],[[1,30,61,'agent-v5.0.0',30],[1,30,31,'agent-v6.0.0',30]],'30 rows on the first pages');
  ui.imports().props.pagination.onPage(3);ui.deleted().props.pagination.onPage(2);ui.render();
  check([state(ui.imports()),state(ui.deleted())],[[3,30,61,'agent-v5.0.60',1],[2,30,31,'agent-v6.0.30',1]],'the last row of each list can be reached; the lists page on their own');
@@ -321,7 +321,7 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  imports=[...imports];deleted=[...deleted];await poll();
  check([ui.imports().props.pagination.page,ui.deleted().props.pagination.page,ui.find(node=>node.type==='Disclosure').props.open],[3,2,true],'a poll keeps both pages and the open disclosure');
  imports=imports.slice(0,60);deleted=deleted.slice(0,30);await poll();
- check([state(ui.imports()),state(ui.deleted())],[[2,30,60,'agent-v5.0.30',30],[1,30,30,'agent-v6.0.0',30]],'a removed last row clamps the page');
+ check([state(ui.imports()),state(ui.deleted())],[[2,30,60,'agent-v5.0.30',30],[undefined,undefined,undefined,'agent-v6.0.0',30]],'a removed last row clamps the page; one page has no foot bar');
  const key=ui.imports().props.rowKey;
  check([key(imported('agent-v1.0.0',{releaseId:'x'})),key(imported('plugin-dhcp-v1.0.0',{releaseId:'x'}))],['agent:x','plugin:x'],'the row key is the kind and the release id');
 }
