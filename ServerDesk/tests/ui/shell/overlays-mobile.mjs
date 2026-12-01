@@ -69,7 +69,7 @@ const Icon=()=>null;
   '#device/d1':['help.deviceOverview.tip3'],
   '#devices/group/g1/configuration/tags':['help.tags.tip3'],
   '#device/d1/management':['help.management.tip1'],
-  '#settings/agent-releases':['help.releases.tip2'],
+  '#settings/agent-releases':['help.releases.tip2','help.releases.minPortal'],
   '#device/d1/history':['help.history.tip1'],
  };
  const expected={
@@ -84,6 +84,7 @@ const Icon=()=>null;
   'help.tags.tip3':['You can change an inherited tag only where it is set. Search for a tag in “All devices” to find the devices that have it.','Einen geerbten Tag kannst du nur dort ändern, wo er gesetzt ist. Suche in „Alle Geräte“ nach einem Tag, um die Geräte zu finden, die ihn haben.'],
   'help.management.tip1':['Each change runs as a job on the device. You can follow its progress under “Jobs” at the bottom.','Jede Änderung läuft als Auftrag auf dem Gerät. Den Fortschritt siehst du unten unter „Aufträge“.'],
   'help.releases.tip2':['An imported release reaches devices only when you start an update with “Agent updates” in “All devices”. To deactivate or delete an agent release, open its row menu. Deleted releases stay out of later checks until you choose “Import again”.','Ein importiertes Release erreicht Geräte erst, wenn du in „Alle Geräte“ mit „Agent-Updates“ ein Update startest. Zum Deaktivieren oder Löschen eines Agent-Releases öffnest du das Menü der Zeile. Spätere Prüfungen überspringen gelöschte Releases, bis du „Erneut importieren“ wählst.'],
+  'help.releases.minPortal':['“Minimum portal” is the oldest portal version that works with an agent release. If your portal is older, update it before you use the release.','„Mindestversion Portal“ ist die älteste Portal-Version, die mit einem Agent-Release funktioniert. Wenn dein Portal älter ist, aktualisiere es, bevor du das Release verwendest.'],
   'help.history.tip1':['“Jobs” shows the jobs on this device, and “Device access” shows who accessed this device through the portal. The alarms of the device are under “Monitoring”.','„Aufträge“ zeigt die Aufträge auf diesem Gerät, und „Gerätezugriffe“ zeigt, wer über das Portal auf dieses Gerät zugegriffen hat. Die Alarme des Geräts findest du unter „Monitoring“.'],
  };
  for(const [hash,keys] of Object.entries(topics)){

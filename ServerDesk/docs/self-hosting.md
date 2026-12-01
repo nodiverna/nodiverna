@@ -236,7 +236,7 @@ For your own server or a NAS, you need only Docker with Compose, the file `compo
 
 The project name, the ports and the volumes are the same as in the local Compose installation: `serverdesk_app-data`, `serverdesk_caddy-data`, `serverdesk_caddy-config` and `serverdesk_portal-ca`, HTTP 8080 and HTTPS 8443. An installation that exists keeps its data when you replace `compose.yaml` in the same directory. Instead of a named volume, you can also use a bind mount. UID/GID 1000 must own its data directory.
 
-Agent releases: The image does not contain an agent. A new installation imports the newest agent release from GitHub about one minute after its first start. Without access to GitHub, import a release folder with `import-release` (refer to [Agent releases from GitHub](#agent-releases-from-github)). After the import, the installers and the agent download use this release on every origin.
+Agent releases: The image does not contain an agent. A new installation imports the newest agent release from GitHub about one minute after its first start. Without access to GitHub, import a release folder with `import-release` (refer to [Agent releases from GitHub](#agent-releases-from-github)). After the import, the installers and the agent download use the latest release on every origin (refer to the same section).
 
 ### Quick-start file
 
@@ -518,7 +518,9 @@ The notification log uses the same alarm retention. Events that wait to be sent 
 
 The CI publishes each agent release in the repository `nodiverna/nodiverna` as a GitHub release `agent-vX.Y.Z`. The portal imports these releases itself. You do not copy binaries, and you do not need the private key of the publisher. The source is fixed. No setting or variable changes it.
 
-The image does not contain an agent. The installers, `/Agent-v3-release.json` and the agent download on the page **Devices → Add device** use the newest imported release. Until the first import, they answer that no agent release is available. Each portal process keeps the answer of `/Agent-v3-release.json` for 30 seconds. Thus `/Agent-v3-release.json` shows a new import within about 30 seconds. The variables `BUILTIN_RELEASE_SIGNATURE`, `RELEASE_SIGNING_KEY` and `RELEASE_SIGNING_KEY_FILE` of earlier versions are no longer used, and you can remove them.
+The image does not contain an agent. The installers, `/Agent-v3-release.json` and the agent download on the page **Devices → Add device** use the latest release. This is the active release with the highest version that is not a dev build and that does not need a newer portal. The page **Settings → Agent releases** marks it with **Latest**. Without such a release, they answer that no agent release is available.
+
+Each portal process keeps the answer of `/Agent-v3-release.json` for 30 seconds. Thus `/Agent-v3-release.json` shows a new import within about 30 seconds. The variables `BUILTIN_RELEASE_SIGNATURE`, `RELEASE_SIGNING_KEY` and `RELEASE_SIGNING_KEY_FILE` of earlier versions are no longer used, and you can remove them.
 
 **When the portal checks:** On a new installation, the first check starts by itself about one minute after the first start. Each maintenance run checks the source one time, after the retention work (refer to [Maintenance](#maintenance)).
 
@@ -534,6 +536,26 @@ On the page **Settings → Agent releases**, an Owner can select **Check now** a
 
 A release that fails a check does not go into the catalog. The page shows the reason in the table **Failed imports**. The daily check does not download a release again after a permanent failure until its files change. **Check now** tries every failed release again.
 
+**Minimum portal version:** Each agent release has a minimum portal version. This is the oldest portal version that works with the agent. It shows in the column **Minimum portal** of the table **Agent releases**, in the details of the release, and in the notes of the GitHub release. The signed manifest has the value (`minPortalVersion`) only when it is higher than `0.1.0`. A release without the value needs portal `0.1.0`.
+
+A portal that is too old for a release does these things:
+
+- It imports the release as usual and shows it with the status **Portal too old**. A notice above the table shows the version to which you must update the portal.
+- It does not use the release for new installations, `/Agent-v3-release.json` or the agent download. They use the latest release that does not need a newer portal.
+- It does not offer the release for updates, and it refuses to deploy it. Device updates use the highest release that does not need a newer portal.
+- It cancels a planned update to the release when the device asks for it. This can occur after you go back to an older portal version. Updates that already run continue.
+
+You can deactivate or delete such a release. After you update the portal, you can use the release without a new import.
+
+The portal compares the minimum with its own version, which the image sets in the variable `SERVERDESK_VERSION`. Only a released version `X.Y.Z` has an order. A dev or edge portal, or a portal with a different value, does not compare versions. Thus it can use every release. The details of a release show this.
+
+Portal `0.1.0` cannot read the value. It does not import a release that has the value, and shows the release in **Failed imports**. After you update the portal, the first check tries the release again, also the daily check.
+
+A check still takes only the three highest versions, also when the portal is too old for them. If all three need a newer portal, do one of these steps:
+
+- Update the portal.
+- Import an older release that the portal can use from a folder, with the command `import-release` (see below).
+
 **Release lists:** Below the state of the last check, the page has three lists:
 
 - **Failed imports** shows the newest 30 failures with their reasons. It shows only when there are failures.
@@ -542,7 +564,7 @@ A release that fails a check does not go into the catalog. The page shows the re
 
 **Imported releases** and **Deleted releases** show 30 rows on each page. A failed import of the same version does not remove a stored release from **Imported releases**.
 
-**Deactivate a release:** Each row of the table **Agent releases** has a menu. **Show details** shows the facts, the changelog and the SHA-256 of the release. **Deactivate…** stops new updates with the release after a confirmation. To deactivate the latest release, import a newer release first.
+**Deactivate a release:** Each row of the table **Agent releases** has a menu. **Show details** shows the facts, the changelog and the SHA-256 of the release. **Deactivate…** stops new updates with the release after a confirmation. To deactivate the latest release, first import a newer release that the portal can use.
 
 **Delete a release:** Only an Owner with an MFA session can delete a release. Select **Delete…** in the menu of the row, then confirm. The entry is in **Imported releases** and **Agent releases**. For an extension release, it is also on **Settings → Extensions**. The portal removes the release and its file paths immediately. Devices that already have the version keep it.
 

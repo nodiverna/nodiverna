@@ -36,7 +36,7 @@ ServerDesk sends exactly this JSON object and nothing more:
 |---|---|
 | `schema` | Format version of this message, at this time `2`. Version `1` also had a field for the edition. |
 | `instanceId` | Random instance ID, refer to the section below. |
-| `version` | `version` from `ServerDesk/package.json` if it has the form `1.2.3` (optionally with `-…` or `+…`), otherwise `unknown`. |
+| `version` | Version of the portal from the variable `SERVERDESK_VERSION`, which the image sets. The possible forms are `1.2.3` (a release), `edge-<sha7>`, `dev-<sha7>` and `dev`. `<sha7>` is the first 7 characters of the commit. Without a value it is `dev`, and for each other value it is `unknown`. |
 | `deviceCount` | Managed devices of all customers: rows in `servers` with `revoked=0`. |
 
 ServerDesk never sends these items:

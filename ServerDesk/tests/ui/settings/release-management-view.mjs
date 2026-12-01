@@ -10,7 +10,9 @@
 // (no window.confirm, DetailDrawer, shadcn, ErrorNote, KPI style or English literals). The three lists of the card
 // (failed imports, imported and deleted releases) with their order, columns, paging and empty state, the releases the
 // catalog refuses (tile, pill and one notice), the shared delete flow for both kinds (blocked reasons, endpoint, one
-// request, MFA, errors), "Import again" in every state, and the focus that stays in its section.
+// request, MFA, errors), "Import again" in every state, and the focus that stays in its section. The minimum portal
+// version: the column, every status in the table and the details, the hints, and the one warning above the table
+// (singular and plural, the highest minimum, dev builds with the switch on and off).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,14 +26,14 @@ const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const compile=file=>ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
 class ApiError extends Error{constructor(message,status,code){super(message);this.status=status;this.code=code;}}
 const stepUpRules=await import('../../../lib/step-up.ts'),codes=await import('../../../lib/errors/codes.ts'),tableSort=await import('../../../ui/base/table-sort.ts');
-const releaseVersion=await import('../../../runtime/release-version.mjs');
+const releaseVersion=await import('../../../runtime/release-version.mjs'),portalVersions=await import('../../../runtime/portal-version.mjs');
 const {releaseImportReasonText}=await import('../../../runtime/release-import.mjs');
 const {pageWindow}=await import('../../../ui/kit/data-table-model.ts');
 
 const releases=[
- {id:'latest',version:'4.9.0',sha256:'a'.repeat(64),size:5*1048576,createdAt:10,active:true,latest:true,changelog:null},
- {id:'older',version:'4.8.0',sha256:'b'.repeat(64),size:100,createdAt:5,active:true,latest:false,changelog:{features:['Neue Funktion'],fixes:[]}},
- {id:'disabled',version:'4.10.0-rc',sha256:'c'.repeat(64),size:2048,createdAt:1,active:false,latest:false,changelog:null},
+ {id:'latest',version:'4.9.0',sha256:'a'.repeat(64),size:5*1048576,createdAt:10,active:true,latest:true,minPortalVersion:'0.1.0',portalTooOld:false,changelog:null},
+ {id:'older',version:'4.8.0',sha256:'b'.repeat(64),size:100,createdAt:5,active:true,latest:false,minPortalVersion:'0.1.0',portalTooOld:false,changelog:{features:['Neue Funktion'],fixes:[]}},
+ {id:'disabled',version:'4.10.0-rc',sha256:'c'.repeat(64),size:2048,createdAt:1,active:false,latest:false,minPortalVersion:'0.1.0',portalTooOld:false,changelog:null},
 ];
 const view=(overrides={})=>({repository:'nodiverna/nodiverna',state:'idle',lastStartedAt:1000,lastFinishedAt:2000,lastError:null,devBuilds:false,imports:[],failures:[],deleted:[],...overrides});
 const failure=(tag,reason,extra={})=>({tag,kind:'agent',version:tag.split('-v').at(-1),source:'github',reason:`serverMessage.releaseImport.${reason}`,attemptedAt:1500,...extra});
@@ -52,7 +54,8 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  const jsx=(type,props)=>typeof type==='function'?type(props??{}):({type,props:props??{}});
  const toast={success:text=>toasts.push(['success',text]),error:text=>toasts.push(['error',text])};
  const api=async(url,payload)=>{calls.push({url,payload});return payload?post(payload):get();};
- const kit={Btn:'Btn',Card:'Card',CopyValue:'CopyValue',Disclosure:'Disclosure',Drawer:'Drawer',Facts:'Facts',IconTile:'IconTile',Menu:'Menu',Notice:'Notice',SettingsPage:'SettingsPage',StatusPill:'StatusPill',
+ const kit={Btn:'Btn',Card:'Card',CopyValue:'CopyValue',Disclosure:'Disclosure',Drawer:'Drawer',Facts:'Facts',IconTile:'IconTile',Menu:'Menu',Notice:'Notice',SettingsPage:'SettingsPage',
+  RichText:({text,parts})=>({type:'RichText',props:{children:text.split(/\{(\w+)\}/).map((piece,index)=>index%2?parts[piece]??`{${piece}}`:piece)}}),StatusPill:'StatusPill',
   exactTime:value=>'exact:'+value,relativeTime:(value,now)=>'ago:'+(now-value)};
  const modules={};
  const load=(file,extra={})=>{
@@ -63,7 +66,7 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
    if(id==='react')return hooks;if(id==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'Fragment'};
    if(id==='lucide-react')return new Proxy({}, {get:(_target,key)=>String(key)});if(id.endsWith('.css'))return {};
    const shared={'sonner':{toast},'@/ui/base/clock-store':{useClockNow:pinned=>pinned??Date.now(),consoleClock:{now:()=>Date.now()}},'@/ui/base/api':{api,ApiError,message:error=>error.message},'@/ui/session/mfa-step-up':{MfaStepUp:'MfaStepUp'},'@/ui/kit/kit':kit,
-    '@/ui/kit/confirm-dialog':{ConfirmDialog:'ConfirmDialog'},'@/ui/kit/data-table':{DataTable:'DataTable',pageWindow,returnsFocusToTrigger:()=>true},'@/ui/kit/field':{Field:'Field',Switch:'Switch'},'@/lib/agent-update-state':{isDevVersion:releaseVersion.isDevVersion},
+    '@/ui/kit/confirm-dialog':{ConfirmDialog:'ConfirmDialog'},'@/ui/kit/data-table':{DataTable:'DataTable',pageWindow,returnsFocusToTrigger:()=>true},'@/ui/kit/field':{Field:'Field',Switch:'Switch'},'@/lib/agent-update-state':{isDevVersion:releaseVersion.isDevVersion},'@/runtime/portal-version.mjs':portalVersions,
     '@/lib/step-up':stepUpRules,'@/lib/errors/codes':codes,'@/ui/base/table-sort':tableSort,'@/lib/i18n/format':formatModule,
     '@/ui/session/step-up-retry':()=>load('ui/session/step-up-retry.ts',{'@/ui/base/api':{message:error=>error.message}}),'@/ui/shell/page-frame':()=>load('ui/shell/page-frame.ts'),'@/ui/settings/release-source':()=>load('ui/settings/release-source.tsx'),
     '@/ui/settings/release-delete-dialog':()=>load('ui/settings/release-delete-dialog.tsx'),'@/ui/settings/use-release-delete':()=>load('ui/settings/use-release-delete.ts'),'@/ui/kit/use-kept-focus':()=>load('ui/kit/use-kept-focus.ts')};
@@ -216,7 +219,7 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  let ui=harness();await ui.settle();
  const table=ui.table();
  check([table.props.label,table.props.cards,table.props.entranceId,table.props.rows.map(row=>row.id)],[de('releases.title'),true,'agent-releases',['latest','older','disabled']],'a DataTable with cards and an entranceId, in the server order');
- check(table.props.columns.map(column=>[column.id,column.label,!!column.sort]),[['version',de('releases.col.version'),true],['status',de('releases.col.status'),false],['size',de('releases.col.size'),false],['registered',de('releases.registered'),true],['actions',de('fleet.col.actions'),false]],'Version and Registered sort');
+ check(table.props.columns.map(column=>[column.id,column.label,!!column.sort]),[['version',de('releases.col.version'),true],['status',de('releases.col.status'),false],['minPortal',de('releases.col.minPortal'),false],['size',de('releases.col.size'),false],['registered',de('releases.registered'),true],['actions',de('fleet.col.actions'),false]],'Version and Registered sort');
  const cell=(id,row)=>table.props.columns.find(column=>column.id===id).cell(row);
  check(ui.text(cell('version',releases[0])).replace(/\s+/g,' ').trim(),`4.9.0 ${de('releases.latest')}`,'the Latest tag');
  check([cell('status',releases[0]).props.kind,ui.text(cell('status',releases[0])).trim(),cell('status',releases[2]).props.kind,ui.text(cell('status',releases[2])).trim()],['success',de('releases.available'),'neutral',de('releases.disabled')],'the status pills');
@@ -257,8 +260,8 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  const drawer=ui.find(node=>node.type==='Drawer');
  check([drawer.props.open,drawer.props.title],[true,de('agentUpdates.agentVersion',{version:'4.8.0'})],'the Drawer with agentUpdates.agentVersion');
  const details=ui.nodes(drawer),facts=details.find(node=>node.type==='Facts');
- check(facts.props.items.map(item=>item.label),[de('releases.col.status'),de('releases.signature'),de('releases.col.size'),de('releases.col.platform'),de('releases.registered')],'Status, Signature, Size, Platform, Registered');
- check([ui.text(facts.props.items[1].value).trim(),facts.props.items[3].value,facts.props.items[4].hint],[de('releases.signed'),de('releases.platform'),'exact:5'],'Signed, Windows x64, the exact time as hint');
+ check(facts.props.items.map(item=>item.label),[de('releases.col.status'),de('releases.col.minPortal'),de('releases.signature'),de('releases.col.size'),de('releases.col.platform'),de('releases.registered')],'Status, Minimum portal, Signature, Size, Platform, Registered');
+ check([ui.text(facts.props.items[2].value).trim(),facts.props.items[4].value,facts.props.items[5].hint],[de('releases.signed'),de('releases.platform'),'exact:5'],'Signed, Windows x64, the exact time as hint');
  ok(ui.text(drawer).includes(de('agentUpdates.notice.features'))&&ui.text(drawer).includes('Neue Funktion')&&ui.text(drawer).includes(de('releases.noBugfixes')),'the changelog sections with their empty texts');
  check(details.filter(node=>node.type==='CopyValue').map(node=>[node.props.value,node.props.label]),[['b'.repeat(64),de('releases.copySha')]],'the SHA-256 in CopyValue');
  ui.table().props.onOpen(releases[0]);ui.render();
@@ -266,6 +269,83 @@ function harness({get=async()=>({releases,source:view()}),post=async()=>({ok:tru
  // The empty catalog.
  ui=harness({get:async()=>({releases:[],source:view()})});await ui.settle();
  check([ui.table().props.rows,ui.table().props.empty.icon,ui.table().props.empty.title,ui.table().props.empty.children],[[],'PackageOpen',de('releases.emptyTitle'),de('releases.emptyOwner')],'the empty state releases.emptyTitle and releases.emptyOwner');
+}
+
+// ---- The minimum portal version ----
+{
+ /** The text exactly as the page joins it; versions are .mono parts that never break. */
+ const plain=node=>Array.isArray(node)?node.map(plain).join(''):node&&typeof node==='object'?plain(node.props.children):node===undefined||node===null||node===false?'':String(node);
+ const item=(id,version,minPortalVersion,extra={})=>({...releases[0],id,version,latest:false,minPortalVersion,portalTooOld:true,...extra});
+ const portal={version:'0.9.0',kind:'release'};
+ const open=async(list,{source=view(),...answer}={portal})=>{const ui=harness({get:async()=>({releases:list,source,...answer})});await ui.settle();return ui;};
+ const pill=node=>[node.props.kind,plain(node)];
+ const card=ui=>ui.find(node=>node.type==='Card'&&node.props.title===de('releases.title'));
+ const notices=ui=>ui.nodes(card(ui)).filter(node=>node.type==='Notice');
+
+ // Each status, the same in the table and in the details; the version and its hint.
+ const tooOld=item('too-old','4.12.0','0.10.0'),usable=item('usable','4.11.0','0.9.0',{portalTooOld:false,latest:true});
+ const offOld=item('off-old','4.10.0','0.11.0',{active:false}),off=item('off','4.9.0','0.1.0',{active:false,portalTooOld:false});
+ const rows=[tooOld,usable,offOld,off],warning=['warning',de('releases.portalTooOld')],neutral=['neutral',de('releases.disabled')],success=['success',de('releases.available')];
+ const oldHint=version=>de('releases.portalTooOldHint',{current:'0.9.0',version}),notCompared=current=>de('releases.portalNotCompared',{current});
+ const checkStatuses=async(answer,expected)=>{
+  const ui=await open(rows,answer);
+  for(const [row,status,hint] of expected){
+   const columns=Object.fromEntries(ui.table().props.columns.map(column=>[column.id,column]));
+   ui.table().props.onOpen(row);ui.render();
+   const facts=ui.nodes(ui.find(node=>node.type==='Drawer')).find(node=>node.type==='Facts').props.items;
+   check([pill(columns.status.cell(row)),pill(facts[0].value)],[status,status],`${row.id}: the status in the table and the details`);
+   const value=columns.minPortal.cell(row);
+   check([value.props.className,plain(value),facts[1].id,plain(facts[1].value),plain(facts[1].hint)],['mono sdx-release-portal',row.minPortalVersion,'minPortal',row.minPortalVersion,hint],`${row.id}: the minimum with its hint`);
+   check(!!facts[1].hint,hint!=='',`${row.id}: no empty hint`);
+  }
+  return ui;
+ };
+ let ui=await checkStatuses({portal},[[tooOld,warning,oldHint('0.10.0')],[usable,success,''],[offOld,neutral,oldHint('0.11.0')],[off,neutral,'']]);
+ check(ui.table().props.columns.map(column=>column.id),['version','status','minPortal','size','registered','actions'],'Minimum portal after Status');
+ const column=ui.table().props.columns.find(entry=>entry.id==='minPortal');
+ check([column.sort,column.card,column.hideBelow],[undefined,undefined,undefined],'no sorting, and a fact on the card');
+ // Another kind: nothing is too old there, and the details say why.
+ const same=rows.map(row=>({...row,portalTooOld:false}));
+ for(const other of [{version:'dev',kind:'dev'},{version:'dev-abc1234',kind:'dev'},{version:'edge-abc1234',kind:'edge'},{version:'unknown',kind:'unknown'}]){
+  ui=await open(same,{portal:other});
+  ui.table().props.onOpen(same[0]);ui.render();
+  const fact=ui.nodes(ui.find(node=>node.type==='Drawer')).find(node=>node.type==='Facts').props.items[1];
+  check([plain(fact.hint),notices(ui).length],[notCompared(other.version),0],other.version);
+ }
+ // The versions inside the hint and the notice never break.
+ const parts=node=>Array.isArray(node)?node.flatMap(parts):node&&typeof node==='object'?node.props.className==='mono sdx-release-portal'?[plain(node)]:parts(node.props.children):[];
+ check(parts(ui.page.minPortalHint(tooOld,portal,de)),['0.9.0','0.10.0'],'both versions are .mono parts');
+ check(ui.page.minPortalHint(tooOld,null,de),undefined,'without the version of the portal there is no hint');
+ ok(fs.readFileSync('ui/settings/release-management.css','utf8').includes('.sdx-release-portal { white-space: nowrap; }'),'a version stays on one line');
+
+ // The one warning, directly above the table: active releases only, the highest minimum as numbers.
+ const text=(count,version)=>de('releases.portalTooOldNotice',{count,current:'0.9.0',version});
+ ui=await open(rows);
+ check(notices(ui).map(node=>[node.props.tone,node.props.icon,plain(node)]),[['warning','AlertTriangle',text(1,'0.10.0')]],'one release: the deactivated one does not count');
+ check(parts(notices(ui)[0].props.children),['0.9.0','0.10.0'],'the versions of the notice');
+ check([card(ui).props.children].flat().filter(Boolean).map(node=>node.type),['div','DataTable'],'directly above the table');
+ ui=await open([item('a','4.14.0','0.10.0'),item('b','4.13.0','0.9.1'),tooOld,usable]);
+ check(notices(ui).map(plain),[text(3,'0.10.0')],'0.10.0 is above 0.9.1');
+ ui=await open([item('a','4.14.0','0.9.1'),item('b','4.13.0','1.0.0'),usable]);
+ check(notices(ui).map(plain),[text(2,'1.0.0')],'the highest minimum, not the one of the first release');
+ for(const list of [[usable,offOld,off],[]])check(notices(await open(list)).length,0,'no such release: no notice');
+ check(notices(await open(rows,{})).length,0,'without the version of the portal there is no notice');
+ // Dev builds count only while Import dev builds is on.
+ const devBuild=item('dev','4.15.0-dev.abc1234','2.0.0',{dev:true});
+ for(const [devBuilds,list,expected] of [[false,[devBuild,tooOld],[text(1,'0.10.0')]],[true,[devBuild,tooOld],[text(2,'2.0.0')]],[false,[devBuild,usable],[]],[true,[devBuild,usable],[text(1,'2.0.0')]]]){
+  ui=await open(list,{portal,source:view({devBuilds})});
+  check(notices(ui).map(plain),expected,`dev builds ${devBuilds?'on':'off'}`);
+  check(pill(ui.table().props.columns.find(entry=>entry.id==='status').cell(devBuild)),warning,'a dev build keeps its status');
+ }
+
+ // The exact copy.
+ const copy=(key,params)=>[translate('en',key,params),translate('de',key,params)];
+ check([copy('releases.col.minPortal'),copy('releases.portalTooOld')],[['Minimum portal','Mindestversion Portal'],['Portal too old','Portal zu alt']]);
+ const versions={current:'0.1.0',version:'0.2.0'};
+ check(copy('releases.portalTooOldHint',versions),['This portal runs version 0.1.0. Update it to 0.2.0 or later to use this release.','Auf diesem Portal läuft Version 0.1.0. Aktualisiere es auf 0.2.0 oder neuer, um dieses Release zu verwenden.']);
+ check(copy('releases.portalNotCompared',{current:'dev'}),['This portal does not run a released version (dev), so Nodiverna cannot check the minimum version.','Auf diesem Portal läuft keine veröffentlichte Version (dev). Nodiverna kann die Mindestversion deshalb nicht prüfen.']);
+ check(copy('releases.portalTooOldNotice',{count:1,...versions}),['1 agent release needs a newer portal version. Update this portal from 0.1.0 to 0.2.0 or later to use it.','1 Agent-Release braucht eine neuere Portal-Version. Aktualisiere dieses Portal von 0.1.0 auf 0.2.0 oder neuer, um es zu verwenden.']);
+ check(copy('releases.portalTooOldNotice',{count:2,...versions}),['2 agent releases need a newer portal version. Update this portal from 0.1.0 to 0.2.0 or later to use all of them.','2 Agent-Releases brauchen eine neuere Portal-Version. Aktualisiere dieses Portal von 0.1.0 auf 0.2.0 oder neuer, um alle zu verwenden.']);
 }
 
 // ---- The three lists of the release source card ----

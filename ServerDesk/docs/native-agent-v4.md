@@ -356,7 +356,7 @@ The portal accepts only the path form, so each release has one envelope:
 
 - The portal has no built-in release. It imports the path-form releases of the CI from GitHub or from a folder and gives their files to the agents under `/downloads/`. For the checks, the rate limit of GitHub and the offline import, refer to [Agent releases from GitHub](self-hosting.md#agent-releases-from-github).
 - Each release keeps the exact bytes that its publisher signed. The portal does not convert or sign a manifest.
-- `GET /Agent-v3-release.json` gives the envelope of the newest imported release, with or without the query `form=path`. The native installer and the PowerShell installers use it.
+- `GET /Agent-v3-release.json` gives the envelope of the latest release (refer to [Agent releases from GitHub](self-hosting.md#agent-releases-from-github)), with or without the query `form=path`. The native installer and the PowerShell installers use it.
 - A rollout gives this envelope only to a device that reports `release-paths`. The portal refuses the rollout to an agent before 4.12.0. Install the current agent on such a device one time locally.
 
 `scripts/sign-agent-release.mjs` and the CI workflow sign the path form. `scripts/agent-release.mjs verify` refuses a record in the absolute form. It also checks that each part is the matching 20 MiB slice of the ZIP or the EXE. `verify` does not compare the unsigned `notes.md`. With `--check-notes`, it also compares `notes.md` with the notes that the checkout generates. The release workflow uses `--check-notes`.
