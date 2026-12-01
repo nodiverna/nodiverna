@@ -52,6 +52,7 @@ test('compose.yaml runs the published image on its own and keeps project, volume
   assert.equal(app.env_file, '.env.runtime');
   assert.deepEqual(app.volumes, ['app-data:/data', 'portal-ca:/portal-ca:ro']);
   assert.equal(app.environment.PORTAL_CA_FILE, '/portal-ca/root.crt');
+  assert.equal(app.environment.SERVERDESK_INSTALL_KIND, 'compose', 'Settings → Portal update shows the steps of this file');
   assert.deepEqual(app.security_opt, ['no-new-privileges:true']);
   assert.deepEqual(app.cap_drop, ['ALL']);
   assert.ok(!(['ALLOW', 'LEGACY', 'ACTIVATION'].join('_') in app.environment), 'the removed legacy activation switch is not set');

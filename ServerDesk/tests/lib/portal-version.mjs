@@ -1,12 +1,12 @@
 // The version of the portal (runtime/portal-version.mjs): every form of
 // SERVERDESK_VERSION with its kind, wrong and empty values that never return the
-// raw text, a fresh read at each call, the numeric comparison, the one rule for
+// raw text, a fresh read at each call, the numeric comparison and the step, the one rule for
 // "too old", the minimum of a manifest, and one source for every caller.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { comparePortalVersions, firstPortalVersion, minPortalVersionOf, portalBuild, portalTooOld, portalVersion } from '../../runtime/portal-version.mjs';
+import { comparePortalVersions, firstPortalVersion, minPortalVersionOf, portalBuild, portalTooOld, portalVersion, portalVersionStep } from '../../runtime/portal-version.mjs';
 import { serverDeskRoot } from '../support/paths.mjs';
 
 const at = value => portalBuild({ SERVERDESK_VERSION: value });
@@ -50,6 +50,16 @@ test('comparePortalVersions compares X.Y.Z as numbers and gives null for anythin
   for (const other of ['dev', 'edge-abc1234', 'dev-abc1234', 'unknown', '0.1', 'v0.1.0', '0.1.0-dev.abc1234', '', null, undefined, 1]) {
     assert.equal(comparePortalVersions(other, '0.1.0'), null, String(other));
     assert.equal(comparePortalVersions('0.1.0', other), null, String(other));
+  }
+});
+
+test('portalVersionStep names the first part that differs, in both directions, and gives null for anything else', () => {
+  for (const [left, right, expected] of [['0.1.0', '0.1.1', 'patch'], ['0.1.9', '0.1.10', 'patch'], ['0.9.0', '0.10.0', 'minor'], ['0.1.5', '0.2.0', 'minor'], ['0.9.9', '1.0.0', 'major'], ['1.2.3', '10.2.3', 'major'], ['1.0.0', '2.1.1', 'major'], ['1.0.0', '1.0.0', null]]) {
+    assert.equal(portalVersionStep(left, right), expected, `${left} to ${right}`);
+    assert.equal(portalVersionStep(right, left), expected, `${right} to ${left}`);
+  }
+  for (const other of ['dev', 'edge-abc1234', 'unknown', '0.1', 'v0.1.0', '0.1.0-dev.abc1234', '0.1.0-rc.1', '01.0.0', '', null, undefined, 1]) {
+    assert.deepEqual([portalVersionStep(other, '0.1.0'), portalVersionStep('0.1.0', other)], [null, null], String(other));
   }
 });
 

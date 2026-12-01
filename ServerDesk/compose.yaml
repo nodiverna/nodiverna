@@ -56,6 +56,8 @@ services:
       <<: *runtime-environment
       HOSTNAME: 0.0.0.0
       PORT: 3000
+      # Settings → Portal update shows the update commands of this kind.
+      SERVERDESK_INSTALL_KIND: compose
       # The public root of Caddy's local CA, written by ca-export; missing with a public certificate.
       PORTAL_CA_FILE: /portal-ca/root.crt
     volumes:

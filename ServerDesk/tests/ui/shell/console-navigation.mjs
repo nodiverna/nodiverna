@@ -291,7 +291,7 @@ function ok(value,label){assert.ok(value,label);checks++;}
 {
  const framed=ui=>ui.find('AccessWorkspace')??ui.find('AgentReleasesPage')??ui.find('ExtensionsPage')??ui.find('AgentTroubleshootingPage')??ui.find('AutomationWorkspace');
  const pages=[...navModel.navigatorPages('settings',{viewer:owner,multipleCustomers:true}),...navModel.navigatorPages('automation',{viewer:owner})];
- check(pages.length,19,'sixteen settings pages and three automation pages');
+ check(pages.length,20,'seventeen settings pages and three automation pages');
  for(const node of pages){
   const hash=consoleRouteHash(node.route),ui=await harness(hash,{data:{multipleCustomers:true}});
   const header=framed(ui).props.frame.header('Primary');
@@ -443,7 +443,7 @@ function ok(value,label){assert.ok(value,label);checks++;}
   [de('nav.settings.groupOrganization'),['#settings/customers','#settings/branding']],
   [de('nav.settings.groupIntegrations'),['#settings/notification-channels','#settings/vulnerabilities','#settings/assistant']],
   [de('nav.settings.groupAgents'),['#settings/agent-releases','#settings/extensions','#settings/agent-troubleshooting']],
-  [de('nav.settings.groupSystem'),['#settings/retention','#settings/audit','#settings/usage-data']],
+  [de('nav.settings.groupSystem'),['#settings/retention','#settings/portal-update','#settings/audit','#settings/usage-data']],
  ],'the five groups and links; Customers and Branding for every Owner, Usage data after Audit log');
  // The page header of a settings page comes from its frame (ui/shell/page-frame.ts).
  const pageHeader=()=>ui.find('AccessWorkspace').props.frame.header(),header=pageHeader();
@@ -499,7 +499,7 @@ function ok(value,label){assert.ok(value,label);checks++;}
 {
  const ui=await harness('#devices');
  const items=ui.find('CommandPalette').props.getItems(),page=id=>items.find(item=>item.id===id);
- check(items.filter(item=>item.id.startsWith('page-')).length,48,'all pages and page tabs of the Owner');
+ check(items.filter(item=>item.id.startsWith('page-')).length,49,'all pages and page tabs of the Owner');
  check([items.filter(item=>item.id.startsWith('page-'))[0].id,page('page-dashboard').label,page('page-dashboard').hint],['page-dashboard',de('rail.dashboard'),undefined],'the Dashboard is the first page');
  check([page('page-settings-extensions').label,page('page-settings-extensions').hint,page('page-fleet-extensions').label,page('page-fleet-extensions').hint,items.some(item=>item.id==='page-server-roles')],[de('nav.settings.extensions'),de('palette.hint.settings'),de('extensions.tab'),`${de('nav.allDevices')} › ${de('fleet.tabs.inventory')}`,false],'Extensions: the settings page and the Inventory subtab; no Server roles entry');
  // The page tabs: the exact German label and hint, right after their page in tab order.

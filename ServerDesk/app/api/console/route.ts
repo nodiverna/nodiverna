@@ -22,6 +22,7 @@ import type {ServerSnapshot} from '@/lib/types';
 import {deviceAuditGuard,portalAuditGuard} from '@/lib/server/audit-scope';
 import {visibleCustomers} from '@/lib/server/identity/customers';
 import {dbFailure} from '@/lib/server/errors/db-codes';
+import {consolePortalUpdate} from '@/lib/server/portal-releases';
 import {auditCursor,cancelPendingJob,consoleMaintenance,consolePortalAuditBefore,withAuditTargetNames,consolePreviousSecretRemovable,consoleAudit,consoleDevices,consoleJobs,consoleRunbookJobs,enrollDevice,enrollmentTarget,jobById,multipleCustomers as readMultipleCustomers,pendingAgentUpdates} from '@/lib/server/console-data';
 import {waitingJobCount} from '@/lib/server/devices/job-records';
 import {consoleJobDetail} from '@/lib/server/devices/job-detail';
@@ -106,6 +107,7 @@ export async function GET(request:Request){try{
  visible.length?consoleAgentIntegrity(scope):new Map()
 ]),customers=await visibleCustomers(v);
  // The portal logo and the logos of the visible customers for the top bar (lib/server/branding.ts).
+ const portalUpdate=owner?await consolePortalUpdate():null;
  const branding=await consoleBranding({owner,visibleCustomerIds:customers.map(customer=>customer.id),multipleCustomers});
  // The account's own display preferences (lib/server/account-preferences.ts): whether the console shows its background,
  // its pinned devices that it may still see (lib/server/pinned-devices.ts), and its Dashboard layout with the default
@@ -113,7 +115,7 @@ export async function GET(request:Request){try{
  const preferences={...await accountPreferences(v),pinnedDeviceIds:await pinnedDeviceIds(v),dashboard:await dashboardPreference(v)};
  const evaluatedServers=projectDevices({servers,updates,permissionMap,multipleCustomers,alertOverrides,esuOverrides,deviceTags,openAlerts,autostart,serverSoftware,dhcpAlerts,dnsAlerts,agentIntegrity,evaluatedAt,now:now()});
  const scopedJobs=mergedJobs(scopeJobs(jobs,owner,permissionMap),scopeRunbookJobs(runbooks,permissionMap));
- return Response.json({servers:evaluatedServers,multipleCustomers,branding,preferences,pluginReleases,deviceGroups,permissionDevices,customers,jobs:scopedJobs,audit,deviceAudit,viewer:v,auth:{mode:'local',origin:config('SITE_ORIGIN')},...(owner?{maintenance:await consoleMaintenance(now()),portalCertificate:portalCertificateView(),emergencyAlarms:await consoleEmergencyAlarms(v),...(await consolePreviousSecretRemovable({SESSION_SECRET:config('SESSION_SECRET'),SESSION_SECRET_PREVIOUS:config('SESSION_SECRET_PREVIOUS')})?{previousSecretRemovable:true}:{})}:{})},{headers});
+ return Response.json({servers:evaluatedServers,multipleCustomers,branding,preferences,pluginReleases,deviceGroups,permissionDevices,customers,jobs:scopedJobs,audit,deviceAudit,viewer:v,auth:{mode:'local',origin:config('SITE_ORIGIN')},...(owner?{maintenance:await consoleMaintenance(now()),portalCertificate:portalCertificateView(),emergencyAlarms:await consoleEmergencyAlarms(v),...(await consolePreviousSecretRemovable({SESSION_SECRET:config('SESSION_SECRET'),SESSION_SECRET_PREVIOUS:config('SESSION_SECRET_PREVIOUS')})?{previousSecretRemovable:true}:{}),...portalUpdate&&{portalUpdate}}:{})},{headers});
  }catch(e){return failure(e);}}
 export async function POST(request:Request){try{
  sameOrigin(request);const v=await requireViewer();const p=await body(request);

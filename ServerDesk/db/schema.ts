@@ -166,6 +166,23 @@ export const agentReleaseSource=pgTable('agent_release_source',{
  check('agent_release_source_single_row',sql`id = 1`),
  check('agent_release_source_status_check',sql`last_status IS NULL OR last_status IN ('ok','failed')`)
 ]);
+// The stable portal releases vX.Y.Z of the release list, the 10 highest versions
+// (runtime/portal-releases.mjs): Settings → Portal update shows them. notes is
+// the text of the GitHub release, cut to 20,000 characters. No URL is stored.
+export const portalReleases=pgTable('portal_releases',{
+ version:text('version').primaryKey().notNull(),
+ published_at:bigint('published_at',{mode:'number'}),
+ notes:text('notes').notNull(),
+ notes_truncated:boolean('notes_truncated').notNull()
+});
+// The single row of the portal releases: when a check last read the whole list.
+// Without the row, no check has read it yet.
+export const portalUpdateState=pgTable('portal_update_state',{
+ id:smallint('id').primaryKey().notNull(),
+ checked_at:bigint('checked_at',{mode:'number'}).notNull()
+},()=>[
+ check('portal_update_state_single_row',sql`id = 1`)
+]);
 // One override of one alert rule (lib/alert-rules.ts) at one scope: the complete
 // settings that replace the inherited ones there. scope_id is '*' for global, a
 // device_groups.id or a servers.id; triggers remove it with its group or device.

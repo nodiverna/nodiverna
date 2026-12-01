@@ -8,6 +8,7 @@ name: serverdesk
 x-app: &app
   image: ${SERVERDESK_IMAGE:-ghcr.io/nodiverna/nodiverna:latest}
   environment:
+    SERVERDESK_INSTALL_KIND: quickstart
     DATABASE_URL: postgres://serverdesk@db:5432/serverdesk
     DATABASE_PASSWORD: ${DATABASE_PASSWORD:?generate the secrets into .env as in the README quick start, step 2}
     SESSION_SECRET: ${SESSION_SECRET:?generate the secrets into .env as in the README quick start, step 2}

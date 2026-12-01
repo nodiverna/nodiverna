@@ -57,6 +57,7 @@ test('the secrets come only from .env as required values, without a default or p
     assert.ok(!new RegExp(`^\\s*${name}\\s*[:=]\\s*[^$\\s]`, 'm').test(text), `${name} has no literal value`);
   }
   for (const service of [app, migrate]) {
+    assert.equal(service.environment.SERVERDESK_INSTALL_KIND, 'quickstart', 'Settings → Portal update shows the steps of this file');
     for (const name of secretNames) assert.match(service.environment[name], new RegExp(`^\\$\\{${name}:\\?`));
   }
   assert.match(db.environment.POSTGRES_PASSWORD, /^\$\{DATABASE_PASSWORD:\?/);

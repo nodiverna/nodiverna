@@ -146,6 +146,7 @@ export function consoleHarness({viewer,hash='#devices',base={},data:initialData=
   'ui/account/personal-assistant-key':asDefault('PersonalAssistantKey'),
   'ui/shell/maintenance-notice':asDefault('MaintenanceNotice'),
   'ui/shell/previous-secret-notice':asDefault('PreviousSecretNotice'),
+  'ui/shell/portal-update-notice':asDefault('PortalUpdateNotice'),
   'ui/shell/emergency-alarm-notice':asDefault('EmergencyAlarmNotice'),
   'ui/shell/shell':{Navigator:'Navigator',NavGroups:'NavGroups',NavList:'NavList',PageHeader:'PageHeader',Rail:'Rail',Topbar:'Topbar'},
   // The rename drawer of a device stays a boundary (ui/devices/device/device-name.tsx).

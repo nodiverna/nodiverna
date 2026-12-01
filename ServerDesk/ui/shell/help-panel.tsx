@@ -34,6 +34,7 @@ const doc={
  dashboard:{label:'help.doc.dashboard',file:'docs/dashboard.md'},
  portalSessions:{label:'help.doc.portalSessions',file:'docs/portal-sessions.md'},
  maintenance:{label:'help.doc.maintenance',file:'docs/self-hosting.md#maintenance'},
+ portalUpdate:{label:'help.doc.portalUpdate',file:'docs/self-hosting.md#portal-updates'},
  agent:{label:'help.doc.agent',file:'agent/v3/README.md'},
  deviceGroups:{label:'help.doc.deviceGroups',file:'docs/device-groups.md'},
  rbac:{label:'help.doc.rbac',file:'docs/local-identity-rbac.md'},
@@ -72,6 +73,7 @@ const customersTopic:TopicKeys={title:'help.customers.title',tips:['help.custome
 const settingsTopic:TopicKeys={title:'help.security.title',tips:['help.security.tip1','help.security.tip2','help.security.tip3'],docs:[doc.portalSessions]};
 const entraTopic:TopicKeys={title:'help.entra.title',tips:['help.entra.tip1','help.entra.tip2','help.entra.tip3','help.entra.tip4','help.entra.tip5','help.entra.tip6'],docs:[doc.entra,doc.portalSessions]};
 const maintenanceTopic:TopicKeys={title:'help.maintenance.title',tips:['help.maintenance.tip1','help.maintenance.tip2','help.maintenance.tip3'],docs:[doc.maintenance]};
+const portalUpdateTopic:TopicKeys={title:'nav.settings.portalUpdate',tips:['help.portalUpdate.tip1','help.portalUpdate.tip2','help.portalUpdate.tip3'],docs:[doc.portalUpdate]};
 const automationTopic:TopicKeys={title:'help.automation.title',tips:['help.automation.tip1','help.automation.tip2','help.automation.tip3'],docs:[doc.automation,doc.desiredState]};
 const releasesTopic:TopicKeys={title:'releases.title',tips:['help.releases.tip1','help.releases.tip2','help.releases.minPortal'],docs:[doc.releases,doc.agent]};
 const extensionReleasesTopic:TopicKeys={title:'help.extensionReleases.title',tips:['help.extensionReleases.tip1','help.extensionReleases.tip2','help.extensionReleases.tip3'],docs:[doc.extensions]};
@@ -110,7 +112,7 @@ const topics:Readonly<Record<HelpTopic,TopicKeys>>={
  dashboard:dashboardTopic,fleet:fleetTopic,problems:problemsTopic,alarms:alarmsTopic,'alert-rules':alertRulesTopic,notifications:notificationsTopic,tags:tagsTopic,
  ...healthTopics,
  'device-overview':deviceTopics.overview,'device-hardware':deviceTopics.hardware,'device-diagnostics':deviceTopics.diagnostics,'device-management':deviceTopics.management,'device-remote':deviceTopics.remote,'device-automation':deviceTopics.automation,'device-history':deviceTopics.history,'device-extensions':deviceTopics.extensions,
- assistant:assistantTopic,usageData:usageDataTopic,customers:customersTopic,branding:brandingTopic,sessions:settingsTopic,entra:entraTopic,retention:maintenanceTopic,vulnerabilities:vulnerabilitiesTopic,access:accessTopic,
+ assistant:assistantTopic,usageData:usageDataTopic,customers:customersTopic,branding:brandingTopic,sessions:settingsTopic,entra:entraTopic,retention:maintenanceTopic,portalUpdate:portalUpdateTopic,vulnerabilities:vulnerabilitiesTopic,access:accessTopic,
  automation:automationTopic,'agent-releases':releasesTopic,'extension-releases':extensionReleasesTopic,agents:agentsTopic,account:accountTopic,
 };
 

@@ -286,7 +286,7 @@ assert.deepEqual(navPage(navModel,'customers'),{id:'customers',label:'Kunden',de
 assert.equal(navModel.navNode('settings.customers').palette.keywordsKey,'customers.paletteKeywords');assert.equal(navModel.paletteKeywords(navModel.navNode('settings.customers'),de),de('customers.paletteKeywords')+' einstellungen','the palette translates the page keywords');
 assert.doesNotMatch(fs.readFileSync('ui/shell/console-shortcuts.ts','utf8'),/customer|Kunde/i,'no new shortcut');checks+=3;
 // The section ids are the page names of #settings/<page>: the Customers node renders the customers section.
-assert.deepEqual(settingsIds.filter(Boolean),['accounts','user-groups','roles','entra','sessions','customers','branding','notification-channels','vulnerabilities','assistant','retention','audit','usage-data']);assert.equal(de(navModel.navNode('settings.customers').label),'Kunden');checks+=2;
+assert.deepEqual(settingsIds.filter(Boolean),['accounts','user-groups','roles','entra','sessions','customers','branding','notification-channels','vulnerabilities','assistant','retention','portal-update','audit','usage-data']);assert.equal(de(navModel.navNode('settings.customers').label),'Kunden');checks+=2;
 const capabilities=loadModule('ui/base/access-capabilities.ts',{});
 assert.equal(capabilities.canOpenAccessSection({permissions:['*']},'customers'),true);
 assert.equal(capabilities.canOpenAccessSection({permissions:['*']},'customers'),true);

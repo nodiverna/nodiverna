@@ -415,7 +415,7 @@ Azure Database for PostgreSQL makes automatic backups and supports point-in-time
 
 The portal runs the maintenance itself, every day. The default time is 03:00 UTC. You do not configure a container, a cron job or a scheduled job for it. The maintenance removes old audit rows, completed jobs with their output, old software changes and expired file transfers. It cleans the transfers of all devices, also of devices that do not poll any more.
 
-At the end, it sends the usage report and checks GitHub for new agent releases. This version sends no usage report, because the usage data function is off.
+At the end, it sends the usage report and checks GitHub for new agent releases and portal versions. This version sends no usage report, because the usage data function is off.
 
 The maintenance also deletes the script of each completed assistant script job after 7 days ([AI assistant](ai-assistant.md#run-a-command)). The job and its output stay until the job retention deletes them.
 
@@ -514,6 +514,42 @@ The notification log uses the same alarm retention. Events that wait to be sent 
 
 **Private notification targets:** notification channels refuse private network addresses by default. Set `NOTIFY_ALLOW_PRIVATE_TARGETS=true` in the environment of the portal to allow them, for example for an internal SMTP relay. Loopback, link-local and cloud metadata addresses stay refused.
 
+## Portal updates
+
+The portal finds new versions of Nodiverna and shows them to Owners. It does not install them. Owners install an update with the commands on the page.
+
+**What the portal checks:** The release check reads the list of releases of `nodiverna/nodiverna` (refer to [Agent releases from GitHub](#agent-releases-from-github)). The same list contains the portal releases, so the portal sends no additional request and downloads no file for them. Only a published, stable release with a tag `vX.Y.Z` counts. Drafts, pre-releases, dev builds and edge builds never count, and no setting changes this.
+
+The portal stores the 10 highest versions with their release notes. It cuts long notes after a maximum of 20,000 characters. It does not store addresses from GitHub. The information is only for display.
+
+**When the portal checks:** Each daily maintenance run checks the list. A new installation also checks it one time after its first start. To check it immediately, select **Check now** on **Settings → Portal update** or on **Settings → Agent releases**. The two buttons start the same check, and the check starts within about one minute.
+
+After an update from a version without this page, the page shows **Not checked yet** until the next check.
+
+**The page:** Only Owners can open **Settings → Portal update**. The page shows one of these states:
+
+- **Update available**: a newer stable version exists. The page shows its release notes, the notes of the versions between and the update commands.
+- **Up to date**: the portal knows no newer version. If the notes of the installed version are stored, you can open them.
+- **Not checked yet**: no check has read the full list, or the list has no portal release.
+- **Development build**: this portal does not run a released version. The portal cannot compare it, so the page shows only the highest released version.
+
+The installed version comes from the variable `SERVERDESK_VERSION`, which the image sets. When the last check failed, the page shows the reason and keeps the known versions.
+
+**Last check** shows the time of the last check that read the full list. A check reads a maximum of three pages of 100 releases. If the list is longer, the check adds and updates versions. It removes a version only to keep the 10 highest versions. It does not change **Last check**.
+
+**The notice:** When a newer version is available, Owners see a notice at the top of the portal. **Show update** opens the page. You can hide the notice for this version in this browser. A newer version shows the notice again.
+
+**The update commands:** The page shows the commands for your kind of installation. On Azure Container Apps, the portal finds the kind itself, from the variable `CONTAINER_APP_NAME`. For Docker Compose, the variable `SERVERDESK_INSTALL_KIND` gives the kind:
+
+| Value | Installation | Guide |
+|---|---|---|
+| `quickstart` | The file `deploy/quickstart/compose.yaml` | [Quick-start file](#quick-start-file) |
+| `compose` | The file `compose.yaml` | [Run with Docker Compose](#run-with-docker-compose) |
+
+The two Compose files set the variable. An older Compose file does not have it. Then you select **Quick start** or **Docker Compose** on the page, and the browser keeps your selection. As an alternative, download the new Compose file or set the variable for the service `app`.
+
+**Installations without access to GitHub:** The portal cannot find versions, and the page shows the reason after a failed check. Find new versions on the [Releases](https://github.com/nodiverna/nodiverna/releases) page. The update commands do not change.
+
 ## Agent releases from GitHub
 
 The CI publishes each agent release in the repository `nodiverna/nodiverna` as a GitHub release `agent-vX.Y.Z`. The portal imports these releases itself. You do not copy binaries, and you do not need the private key of the publisher. The source is fixed. No setting or variable changes it.
@@ -524,7 +560,7 @@ Each portal process keeps the answer of `/Agent-v3-release.json` for 30 seconds.
 
 **When the portal checks:** On a new installation, the first check starts by itself about one minute after the first start. Each maintenance run checks the source one time, after the retention work (refer to [Maintenance](#maintenance)).
 
-On the page **Settings → Agent releases**, an Owner can select **Check now** at the top of the page. A check then starts within about one minute, and the audit gets the entry `Agent release check requested`. While a check waits or runs, **Check now** changes nothing and writes no audit entry. `MAINTENANCE_SCHEDULER=off` stops the automatic checks of that portal process.
+On the page **Settings → Agent releases**, an Owner can select **Check now** at the top of the page. A check then starts within about one minute, and the audit gets the entry `Agent release check requested`. The portal shows this entry as **Release check requested**, because the same check also finds new portal versions (refer to [Portal updates](#portal-updates)). While a check waits or runs, **Check now** changes nothing and writes no audit entry. `MAINTENANCE_SCHEDULER=off` stops the automatic checks of that portal process.
 
 **What the portal checks:** A check reads the list of releases from `api.github.com`. It uses only published releases with a tag `agent-vX.Y.Z` and only the three highest versions. For each release, the portal needs these five files: the ZIP, the EXE, the record, the manifest and the signature. The portal then does these checks before it adds the release:
 
@@ -648,7 +684,7 @@ These portal functions open outbound connections. Allow them in your firewall if
 - The vulnerability check to `services.nvd.nist.gov` on port 443, only after an owner turned it on ([software-vulnerabilities.md](software-vulnerabilities.md)). With `MAINTENANCE_SCHEDULER=off`, the check does not run.
 - The CVE.org source of the vulnerability check to `vulnerability.circl.lu` on port 443, only after an owner turned on the CVE.org source ([software-vulnerabilities.md](software-vulnerabilities.md#source)).
 - The AI assistant to `api.anthropic.com` or `api.openai.com` on port 443, only after an owner or a user saved an API key ([ai-assistant.md](ai-assistant.md)). The `app` container needs outbound HTTPS to these hosts for this function.
-- The check for agent releases to `api.github.com` and `*.githubusercontent.com` on port 443, during each maintenance run and after **Check now** (refer to [Agent releases from GitHub](#agent-releases-from-github)).
+- The check for agent releases and portal versions to `api.github.com` and `*.githubusercontent.com` on port 443, during each maintenance run and after **Check now**. For more information, refer to [Agent releases from GitHub](#agent-releases-from-github) and [Portal updates](#portal-updates).
 
 ## Change the session secret
 

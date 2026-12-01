@@ -605,6 +605,7 @@ const enServer = {
   'apiError.password.length': 'The password must have 15 to 128 characters.',
   'apiError.password.lengthBytes': 'The password must have 15 to 128 characters and at most 1,024 UTF-8 bytes.',
   'apiError.policy.permissionMissing': 'You do not have the permission for this action.',
+  'apiError.portalUpdate.ownerOnly': 'Only an Owner can open the portal update.',
   'apiError.rbac.accessPortalRightMissing': 'You do not have a portal permission for access management.',
   'apiError.rbac.assignedGroupsNeedAssignRight': 'Assigned device groups also need the role assignment permission.',
   'apiError.rbac.assignmentChanged': 'The permission, the role or the scope changed in the meantime. Reload the page and try again.',

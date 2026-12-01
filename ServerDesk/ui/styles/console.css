@@ -432,8 +432,8 @@ html[data-ui="redesign"] body { position: relative; --removed-body-scroll-bar-si
 .sdx-notice { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border: 1px solid; border-radius: var(--sd-radius); font-size: 13px; }
 .sdx-notice > svg { flex: none; }
 .sdx-notice > div { flex: 1; min-width: 0; }
-/* The emergency alarm notice (emergency-alarm-notice.tsx): the audit link and Acknowledge side by side. */
-.sdx-notice > .sdx-alarm-notice-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* Two actions side by side: the emergency alarm (emergency-alarm-notice.tsx) and a new portal version (portal-update-notice.tsx). */
+.sdx-notice > :is(.sdx-alarm-notice-actions, .sdx-notice-actions) { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sdx-notice-info { color: var(--sd-accent-strong); border-color: color-mix(in srgb, var(--sd-accent) 18%, transparent); background: var(--sd-accent-soft); }
 .sdx-notice-success { color: var(--sd-success); border-color: color-mix(in srgb, var(--sd-success) 20%, transparent); background: var(--sd-success-bg); }
 .sdx-notice-warning { color: var(--sd-warn); border-color: color-mix(in srgb, var(--sd-warn) 20%, transparent); background: var(--sd-warn-bg); }

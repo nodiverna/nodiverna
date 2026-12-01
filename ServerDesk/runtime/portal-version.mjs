@@ -3,8 +3,9 @@ import { compareReleaseRank, isBaseVersion } from './release-version.mjs';
 // The version of this portal (docs/self-hosting.md, "Agent releases from
 // GitHub"). The one source is the environment variable SERVERDESK_VERSION, which
 // the image build sets from the vX.Y.Z tag (Dockerfile, scripts/app-release.mjs);
-// package.json has no release version. It says which releases work with this
-// portal. It is not a security check: whoever runs the container can change it.
+// package.json has no release version. It says which agent releases work with
+// this portal, and whether a newer portal release exists ("Portal updates"). It
+// is not a security check: whoever runs the container can change it.
 // Plain JavaScript without packages: the sign and release jobs of the agent
 // workflow run it without a package install.
 
@@ -47,6 +48,21 @@ export const portalVersion = (env = process.env) => portalBuild(env).version;
  * @returns {-1|0|1|null}
  */
 export const comparePortalVersions = (left, right) => isBaseVersion(left) && isBaseVersion(right) ? compareReleaseRank(left, right) : null;
+
+/**
+ * The step between two portal versions: the first part that differs (major,
+ * minor or patch), or null when they are equal or one side is not X.Y.Z.
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {'major'|'minor'|'patch'|null}
+ */
+export function portalVersionStep(left, right) {
+  if (!isBaseVersion(left) || !isBaseVersion(right)) return null;
+  const a = String(left).split('.'), b = String(right).split('.');
+  if (a[0] !== b[0]) return 'major';
+  if (a[1] !== b[1]) return 'minor';
+  return a[2] === b[2] ? null : 'patch';
+}
 
 /**
  * The minimum portal version of a signed agent manifest, always X.Y.Z. Without

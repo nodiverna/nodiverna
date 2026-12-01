@@ -624,6 +624,7 @@ export const apiErrorCodes={
  'apiError.password.length':'INVALID_REQUEST',
  'apiError.password.lengthBytes':'INVALID_REQUEST',
  'apiError.policy.permissionMissing':'FORBIDDEN',
+ 'apiError.portalUpdate.ownerOnly':'FORBIDDEN',
  'apiError.rbac.accessPortalRightMissing':'FORBIDDEN',
  'apiError.rbac.assignedGroupsNeedAssignRight':'FORBIDDEN',
  'apiError.rbac.assignmentChanged':'FORBIDDEN',

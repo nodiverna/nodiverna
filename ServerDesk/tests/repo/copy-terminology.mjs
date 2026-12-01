@@ -60,7 +60,9 @@ termRule('"issue" or "alarm", never "problem"',en,value=>/\bproblems?\b/i.test(v
  'Windows Device Manager names the device state "problem"':['deviceProblem.code.43','deviceProblem.code.48','deviceProblem.unknown','drivers.problems.title','drivers.problems.none','drivers.col.problem','help.drivers.tip1'],
  'the plain word for what people ask the AI assistant about (exact copy, pinned in copy-plain-language.mjs)':['assistant.empty.text'],
 });
-termRule('never "note(s)"',en,value=>/\bnotes?\b/i.test(value));
+termRule('never "note(s)"',en,value=>/\bnotes?\b/i.test(value),{
+ 'the release notes of a portal version, not an issue':['portalUpdate.notes','portalUpdate.notesEmpty','portalUpdate.notesTruncated','portalUpdate.installedNotes'],
+});
 for(const [label,catalog,pattern] of [
  ['no ReadOnly as a mode name',en,/ReadOnly/],['no ReadOnly as a mode name (de)',de,/ReadOnly|Nur-Lese-Modus/],
  ['no "Campaign"',en,/Campaign/i],['no "Kampagne"',de,/Kampagne/i],

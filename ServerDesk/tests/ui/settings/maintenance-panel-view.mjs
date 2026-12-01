@@ -385,7 +385,7 @@ const navModel=await import('../../../ui/shell/nav-model.ts');
 const settingsIds=navModel.navigatorPages('settings',{viewer:{permissions:['*']}}).map(node=>node.section);
 {
  check(navPage(navModel,'retention'),{id:'retention',label:'Datenaufbewahrung',description:'Lege fest, wie lange Nodiverna Daten aufbewahrt und wann die tägliche Bereinigung läuft.',icon:'Wrench',group:de('nav.settings.groupSystem')},'the navigator entry Data retention in the System group with the Wrench icon');
- check([settingsIds.indexOf('retention'),settingsIds.indexOf('audit'),settingsIds.indexOf('usage-data')],[settingsIds.length-3,settingsIds.length-2,settingsIds.length-1],'Data retention, Audit log and Usage data end the navigator (group System)');
+ check(settingsIds.slice(-4),['retention','portal-update','audit','usage-data'],'Data retention, Portal update, Audit log and Usage data end the navigator (group System)');
  check([navModel.navNode('settings.retention').palette.keywordsKey,navModel.navNode('settings.retention').palette.hint],['maintenancePage.paletteKeywords',['palette.hint.settings']],'the palette entry has its keywords');
  check(de('maintenancePage.paletteKeywords'),'wartung aufbewahrung audit aufträge bereinigung zeitplan lauf verlauf größe datenbank speicher maintenance retention','German keywords with the size words');
  check(translate('en','maintenancePage.paletteKeywords').includes('size database storage'),true,'English keywords with the size words');
