@@ -129,7 +129,7 @@ for(const url of ['https://evil.example/621.01.exe','http://us.download.nvidia.c
 {
  const web=vendorWeb({'https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=2':()=>new Response(null,{status:302,headers:{location:'https://evil.example/series.xml'}})});
  check((await createGpuDriverCatalog({fetch:web.fetch}).lookup(nvidia('NVIDIA GeForce RTX 4070'))).result,{ok:false,reason:'lookup-failed'},'a lookup redirect off the allow list');
- check(web.requests.some(request=>request.url.startsWith('https://evil.example')),false,'the redirect target is never requested');
+ check(hostsOf(web.requests).includes('evil.example'),false,'the redirect target is never requested');
 }
 {
  const moved='https://international.download.nvidia.com/Windows/621.01/621.01.exe';

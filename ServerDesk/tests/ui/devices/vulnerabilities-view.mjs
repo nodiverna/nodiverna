@@ -28,7 +28,7 @@ let checks=0;
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const render=(element,locale='en')=>renderToStaticMarkup(h(LocaleProvider,{locale},element));
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const noop=()=>{};
 const now=Date.now(),hour=3_600_000;
 const owner={id:'owner',label:'owner',permissions:['*']};

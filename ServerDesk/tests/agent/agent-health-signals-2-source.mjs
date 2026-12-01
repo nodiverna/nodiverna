@@ -23,7 +23,7 @@ const providers=['Drivers','Reliability','Disk and battery health','Certificates
 for(const name of ['PrivateKey','GetRSAPrivateKey','GetECDsaPrivateKey','GetDSAPrivateKey','GetECDiffieHellmanPrivateKey','CopyWithPrivateKey','Export','ExportCertificatePem','ExportPkcs12','RawData','RawDataMemory','GetRawCertData','GetRawCertDataString'])
  ok(!new RegExp(String.raw`(?<![A-Za-z])${name}\b`).test(certificates.replace(/\bHasPrivateKey\b/g,'')),`the certificate source never names ${name}`);
 // The marker is split so that the repository scan of tests/repo/key-material.mjs does not match this file.
-ok(!new RegExp('BEGIN (?:CERTIFICATE|PRIVATE'+' KEY)|Convert\.ToBase64String').test(certificates),'the certificate source builds no PEM or base64 data');
+ok(!new RegExp('BEGIN (?:CERTIFICATE|PRIVATE'+' KEY)|Convert\\.ToBase64String').test(certificates),'the certificate source builds no PEM or base64 data');
 ok(/\.HasPrivateKey\b/.test(certificates),'it reads only whether a private key exists');
 ok(/OpenFlags\.ReadOnly \| OpenFlags\.OpenExistingOnly/.test(certificates)&&!/OpenFlags\.(?:ReadWrite|MaxAllowed)/.test(certificates),'it opens the stores read-only and only when they exist');
 ok(!/\.(?:Add|Remove|RemoveRange|AddRange)\(\s*certificate/.test(certificates),'it never changes a store');

@@ -50,7 +50,7 @@ assert.ok(!markup.includes('sd-system-nav')&&!/<button[^>]*aria-current/.test(ma
 assert.ok(!fs.readFileSync('ui/devices/management/device-system.tsx','utf8').includes('ManagementPanel'),'System no longer renders ManagementPanel');
 assert.match(markup,/<h2 class="sr-only">System<\/h2>/);
 const headings=[...markup.matchAll(/<h2[^>]*>(?:<span class="sdx-icon-tile[^"]*"[^>]*>.*?<\/span>)?([^<]+)<\/h2>/g)].map(match=>match[1]);
-assert.deepEqual(headings,['System','Auslagerungsdatei','Neu starten und herunterfahren','Wartung zum Termin','Computer & Domäne'].map(text=>text.replace('&','&amp;')),'the sections in order: no Firewall rules (Network) and no Scheduled tasks (its own subarea)');
+assert.deepEqual(headings,['System','Auslagerungsdatei','Neu starten und herunterfahren','Wartung zum Termin','Computer & Domäne'].map(text=>text.replaceAll('&','&amp;')),'the sections in order: no Firewall rules (Network) and no Scheduled tasks (its own subarea)');
 assert.equal((markup.match(/<h2[^>]*><span class="sdx-icon-tile/g)||[]).length,4,'one IconTile per card head');
 assert.ok(!markup.includes('Firewall-Regeln')&&!markup.includes('Geplante Aufgaben'),'System has no Firewall rules or Scheduled tasks card');
 // KPIs: restart pending is a warning, no accent banner; the page file meter.

@@ -36,7 +36,7 @@ let checks=0;
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
 const render=(element,locale='en')=>renderToStaticMarkup(h(LocaleProvider,{locale},element));
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const t=(key,params)=>translate('en',key,params);
 // The visible label of a button, without the sr-only reason of a blocked one.
 const buttonText=button=>text(button.inner.replace(/<span[^>]*class="sr-only"[^>]*>[^<]*<\/span>/g,''));

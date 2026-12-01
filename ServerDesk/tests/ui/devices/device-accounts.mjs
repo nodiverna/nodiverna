@@ -14,7 +14,7 @@ const Accounts=load('ui/devices/management/device-accounts.tsx').default;
 let checks=0;
 const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);checks++;};
 const ok=(value,label)=>{assert.ok(value,label);checks++;};
-const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/\s+/g,' ').trim();
+const text=html=>html.replace(/<[^>]+>/g,' ').replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 
 const now=1800000000000,viewer={id:'owner',label:'Owner',permissions:['*']};
 const kinds=['create-local-user','set-local-user','reset-local-password','delete-local-user','local-group-add','local-group-remove'];

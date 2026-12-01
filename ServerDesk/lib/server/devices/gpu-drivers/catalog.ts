@@ -236,7 +236,7 @@ export function amdRecommendedDriver(html:string):{version:string;releasedAt:str
    if(!/<h4>\s*AMD Software: Adrenalin Edition\s*<\/h4>/.test(article))continue;
    const version=/<p>\s*Adrenalin (\d{1,2}\.\d{1,2}\.\d{1,2}) WHQL \(Recommended\)\s*<\/p>/.exec(article)?.[1];
    if(!version||!validGpuDriverVersion(version))continue;
-   const escaped=version.replace(/\./g,'\\.');
+   const escaped=version.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
    const downloadUrl=new RegExp(String.raw`href="(https://drivers\.amd\.com/drivers/whql-amd-software-adrenalin-edition-${escaped}-[A-Za-z0-9._-]{1,120}\.exe)"`).exec(article)?.[1];
    if(!downloadUrl||/minimal/i.test(downloadUrl))continue;
    const date=/Release Date<\/strong>\s*<p>\s*([^<]{8,40}?)\s*<\/p>/.exec(article)?.[1];
