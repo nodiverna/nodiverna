@@ -229,7 +229,10 @@ test('both languages have the copy of the page, and the development notice names
 
 test('the styles use tokens, keep versions whole, break long text and stop motion on request',()=>{
  const css=fs.readFileSync('ui/settings/portal-update.css','utf8');
- assert.doesNotMatch(css,/#[0-9a-f]{3,8}\b|rgba?\(|@keyframes|(?<!max-)width: ?\d{3}/i,'no own color, keyframe or fixed width');
+ // A breakpoint such as (min-width: 761px) is no fixed width; the width of an element is one.
+ const fixed=/#[0-9a-f]{3,8}\b|rgba?\(|@keyframes|(?<!max-|\(min-)width: ?\d{3}/i;
+ assert.deepEqual(['@media (min-width: 761px)','.x { max-width: 720px; }','.x { width: 320px; }','.x { min-width: 320px; }'].map(rule=>fixed.test(rule)),[false,false,true,true]);
+ assert.doesNotMatch(css,fixed,'no own color, keyframe or fixed width');
  assert.match(css,/\.sdx-portal-version, \.sdx-portal-versions > span \{ white-space: nowrap; \}/);
  // Three classes beat the two of the 12px rule for .mono, whatever sheet loads last.
  assert.match(css,/:is\(\.sdx, \.sdx-layer\) \.sdx-portal-answer \.sdx-portal-versions \{[^}]*font-size: 22px;/,'the version line is the focal point');
