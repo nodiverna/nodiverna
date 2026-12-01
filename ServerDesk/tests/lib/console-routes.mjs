@@ -109,7 +109,7 @@ const canonicalHashes=[
  '#automation/runbooks','#automation/desired','#automation/drift',
  // Every tab of every automation page; the first tab is the default and never written.
  ...Object.entries(automationPageTabs).flatMap(([page,tabs])=>tabs.slice(1).map(tab=>`#automation/${page}/${tab}`)),
- ...['accounts','user-groups','roles','entra','sessions','customers','notification-channels','vulnerabilities','assistant','agent-releases','extensions','agent-troubleshooting','retention','audit','usage-data'].map(page=>'#settings/'+page),
+ ...['accounts','user-groups','roles','entra','sessions','customers','notification-channels','vulnerabilities','assistant','agent-releases','extensions','agent-troubleshooting','retention','portal-update','audit','usage-data'].map(page=>'#settings/'+page),
  // The second tab of Notification channels (settingsPageTabs); Channels has no segment.
  '#settings/notification-channels/log',
  '#account',

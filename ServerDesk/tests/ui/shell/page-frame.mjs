@@ -66,7 +66,7 @@ const {frameHeader,useFrameRefresh}=frameModule.exports;
 // Every page component of the frame renders the header exactly once: frameHeader(frame…) or frame.header(…).
 {
  const pages={
-  'ui/settings/settings-accounts.tsx':'AccountsPage','ui/settings/settings-user-groups.tsx':'UserGroupsPage','ui/settings/settings-roles.tsx':'RolesPage','ui/settings/audit-log.tsx':'AuditLogPage','ui/settings/usage-data-page.tsx':'UsageDataPage','ui/settings/customers-panel.tsx':'CustomersPanel',
+  'ui/settings/settings-accounts.tsx':'AccountsPage','ui/settings/settings-user-groups.tsx':'UserGroupsPage','ui/settings/settings-roles.tsx':'RolesPage','ui/settings/audit-log.tsx':'AuditLogPage','ui/settings/usage-data-page.tsx':'UsageDataPage','ui/settings/portal-update-page.tsx':'PortalUpdatePage','ui/settings/customers-panel.tsx':'CustomersPanel',
   'ui/settings/session-settings-panel.tsx':'SessionSettingsPanel','ui/settings/entra-settings-panel.tsx':'EntraSettingsPanel','ui/settings/maintenance-panel.tsx':'MaintenancePanel',
   'ui/settings/notifications-panel.tsx':'NotificationsPanel','ui/settings/vulnerabilities-panel.tsx':'VulnerabilitiesPanel','ui/settings/assistant-settings-panel.tsx':'AssistantSettingsPanel',
   'ui/settings/agent-releases-page.tsx':'AgentReleasesPage','ui/settings/troubleshooting.tsx':'AgentTroubleshootingPage','ui/automation/automation-workspace.tsx':'AutomationWorkspace','ui/account/account-panel.tsx':'AccountPanel',
