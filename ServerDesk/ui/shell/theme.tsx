@@ -3,6 +3,9 @@
 // writes the theme cookie. The account menu (Topbar), the Preferences card of My
 // account and the command palette use it. The color scheme switch (./color-scheme) and the language group (./locale)
 // sit next to it.
+// Two setters: selectTheme is the person's own choice (menu, card, palette) and tells the listeners of
+// onThemeSelected, which store it for the account (ui/shell/appearance-account.ts); applyTheme only shows a value
+// and writes the cookie, so the console uses it for the value stored for the account and nothing is sent back.
 // Texts are message keys (lib/i18n), translated at render time.
 import {useSyncExternalStore,type ComponentType} from 'react';
 import {Monitor,Moon,Sun} from 'lucide-react';
@@ -39,10 +42,24 @@ export function applyTheme(theme:Theme,target:ThemeTarget=browser()){
 }
 
 const subscribe=(listener:()=>void)=>{listeners.add(listener);return ()=>{listeners.delete(listener);};};
+const selected=new Set<(theme:Theme)=>void>();
+
+/** Calls listener with each theme the person picks that differs from the one shown. Returns the unsubscribe function. */
+export function onThemeSelected(listener:(theme:Theme)=>void):()=>void{
+ selected.add(listener);
+ return ()=>{selected.delete(listener);};
+}
+
+/** The person's own choice: shows it like applyTheme and, if it differs from the theme shown before, tells onThemeSelected. */
+export function selectTheme(theme:Theme,target:ThemeTarget=browser()){
+ const before=currentTheme(target);
+ applyTheme(theme,target);
+ if(theme!==before)for(const listener of selected)listener(theme);
+}
 
 export function useTheme():[Theme,(theme:Theme)=>void]{
  const theme=useSyncExternalStore(subscribe,()=>currentTheme(),()=>'system' as Theme);
- return [theme,applyTheme];
+ return [theme,selectTheme];
 }
 
 /** The radio group "Appearance" of the account menu (a kit MenuRadioEntry): choosing an item applies it at once. */
@@ -51,6 +68,6 @@ export function themeMenuEntry(theme:Theme,setTheme:(theme:Theme)=>void,t:Transl
 }
 
 /** Command palette actions with the same effect as the menu group. */
-export function themePaletteItems(setTheme:(theme:Theme)=>void=applyTheme,locale:Locale=defaultLocale):PaletteItem[]{
+export function themePaletteItems(setTheme:(theme:Theme)=>void=selectTheme,locale:Locale=defaultLocale):PaletteItem[]{
  return themeOptions.map(({theme,action,Icon})=>({id:'action-theme-'+theme,group:translate(locale,themePaletteGroup),label:translate(locale,action),keywords:themePaletteKeywords,Icon,run:()=>setTheme(theme)}));
 }

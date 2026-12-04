@@ -265,6 +265,16 @@ The change shows at once, and a message confirms it. If the change fails, the pr
 
 The tree filter also applies to the **Pinned** node. When you open a pinned device, its row under **Pinned** shows in the accent color, and its row in the group stays selected. Sample devices have no pins. A pin of a device that you cannot see anymore stays stored but does not show. It shows again when you get the access again. A pin has no audit entry and no MFA confirmation, because it is a personal display setting.
 
+## Appearance and color scheme
+
+**My account** › **Preferences** › **Appearance** and **Color scheme** set the colors of the console. The account menu and the command palette have the same choices. Your choice applies at once and follows your account to each browser where you sign in.
+
+The portal stores the choice for your account (`account_preferences`). The browser keeps a copy in a cookie, so the next page load shows the correct colors immediately. In a new browser, the console shows the defaults until it loads your account data. Then it applies your stored choice. A change in a different browser applies when this browser loads the console data again.
+
+If the portal cannot store your choice, the choice applies only in this browser and an error message shows. Choose it again to try once more. When your account has no stored choice yet, the console stores the choice that this browser has in its cookie.
+
+Density, language and start page stay in each browser. They do not follow your account.
+
 ## Density
 
 **My account** › **Preferences** › **Density** changes the space of the console. **Comfortable** is the default. **Compact** makes table rows, table heads, navigator lines and the space below the page header smaller, so more rows show at once.

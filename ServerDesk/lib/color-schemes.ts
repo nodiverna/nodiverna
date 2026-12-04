@@ -1,10 +1,12 @@
 // Color schemes. This is the only list of schemes. The colors live only
 // in app/globals.css: one block per scheme and mode sets the scheme variables
-// (--scheme-light-* / --scheme-dark-*) that the tokens read. The choice is kept per
-// mode in a plain browser cookie, like the theme (lib/theme.ts): app/layout.tsx
-// reads it and renders <html data-scheme-light data-scheme-dark>, so the first
-// paint already has the scheme colors without an inline script. The cookie is not
-// HttpOnly because ui/shell/color-scheme.tsx writes it in the browser.
+// (--scheme-light-* / --scheme-dark-*) that the tokens read. The choice per mode is
+// stored for the account (account_preferences.scheme_light/scheme_dark), like the theme (lib/theme.ts), and each
+// browser keeps a copy in a plain cookie: app/layout.tsx reads it and renders <html data-scheme-light
+// data-scheme-dark>, so the first paint already has the scheme colors without an inline script; the console applies
+// the account's choice once its data has loaded (ui/shell/appearance-account.ts). The stored ids are checked here
+// (isOffered), not by the database, so a new scheme needs no migration. The cookie is not HttpOnly because
+// ui/shell/color-scheme.tsx writes it in the browser.
 // The scheme "brand" holds the colors the Owner derives from the portal logo
 // (lib/brand-scheme.ts, docs/branding.md): its blocks read the --brand-* values
 // of the stylesheet /api/branding/scheme and fall back to Aurora without one.

@@ -358,6 +358,13 @@
       "when": 1796139573429,
       "tag": "0050_portal_releases",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796391434645,
+      "tag": "0051_appearance_preferences",
+      "breakpoints": true
     }
   ]
 }

@@ -67,7 +67,7 @@ test('dashboard: the own layout, the default layout, the console answer and the 
   viewer=anna;
   assert.deepEqual(await saved(own,null),{own:null,default:builtIn},'null: the account follows the default again');
   assert.deepEqual((await ownRows()).find(([id])=>id===anna.id),[anna.id,false,null],'the column is cleared and the console background stays');
-  assert.deepEqual(await preferences.accountPreferences(anna),{consoleBackground:false},'the preferences keep their shape');
+  assert.deepEqual(await preferences.accountPreferences(anna),{consoleBackground:false,theme:null,scheme:null},'the preferences keep their shape');
   assert.deepEqual(await audit(),[],'a personal layout writes no audit row');
   assert.deepEqual(await keyed(await put(own,{layout:custom})).then(([status])=>status),200,'a save after the reset');
   assert.deepEqual(await saved(own,[]),{own:[],default:builtIn},'an empty board is an own layout, not a reset');
@@ -139,7 +139,7 @@ test('dashboard: the own layout, the default layout, the console answer and the 
    assert.equal(answer.status,200,await answer.clone().text());
    return (await answer.json()).preferences;
   };
-  assert.deepEqual(await consoleAnswer(ben),{consoleBackground:true,pinnedDeviceIds:[],dashboard:{own:custom,default:builtIn}},'the console carries the own layout and the default');
+  assert.deepEqual(await consoleAnswer(ben),{consoleBackground:true,theme:null,scheme:null,pinnedDeviceIds:[],dashboard:{own:custom,default:builtIn}},'the console carries the own layout and the default');
   assert.deepEqual((await consoleAnswer(anna)).dashboard,{own:null,default:builtIn},'an account without its own layout');
   assert.deepEqual(await dashboard.dashboardPreference({id:'token',label:'token',permissions:[]}),{own:null,default:builtIn},'a viewer without an account gets the built-in layout');
 

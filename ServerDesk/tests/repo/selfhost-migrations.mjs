@@ -19,7 +19,8 @@
 // account_preferences.dashboard_layout and the one-row table dashboard_settings; and the
 // Dashboard widgets (0046): stored layouts of the first Dashboard rewritten to the widget form; and the
 // measurement of the console background (0047): the four measure columns of branding_assets and their CHECKs; and the
-// portal releases (0050): the empty tables portal_releases and portal_update_state (one row), and no requested check.
+// portal releases (0050): the empty tables portal_releases and portal_update_state (one row), and no requested check; and the
+// appearance of an account (0051): the nullable columns theme, scheme_light and scheme_dark of account_preferences with their CHECKs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1499,6 +1500,45 @@ test('the portal releases migration adds two empty tables without a URL column, 
     const state = id => database.exec(sql`INSERT INTO portal_update_state(id,checked_at) VALUES(${id},1)`);
     await state(1);
     await assert.rejects(state(2), error => error.code === '23514' && error.constraint_name === 'portal_update_state_single_row', 'one state row');
+  } finally {
+    await database.close();
+    await rm(temporary, { recursive: true, force: true });
+  }
+});
+
+// 0051_appearance_preferences.sql (docs/device-workspace.md, "Appearance and color scheme"): three nullable text columns
+// of account_preferences; an existing row keeps its values and has no stored choice (NULL); the theme CHECK takes only
+// light, dark and system, and the pair CHECK takes both scheme columns or neither. Scheme ids are checked by the
+// application, so any text passes the database.
+test('appearance preferences: the three columns, their CHECKs, and unchanged earlier rows', async () => {
+  const migration = '0051_appearance_preferences.sql', temporary = await mkdtemp(path.join(os.tmpdir(), 'serverdesk-appearance-'));
+  const database = await testDatabase({ template: false });
+  try {
+    const earlier = (await migrationNames()).filter(name => name < migration);
+    for (const name of earlier) await copyFile(path.join(directory, name), path.join(temporary, name));
+    await migrateDatabase(database, { directory: temporary });
+    const user = randomUUID();
+    await database.exec(sql`INSERT INTO local_users(id,username,email,display_name,auth_principal,auth_email,status,auth_version,created_at,updated_at) VALUES(${user},${user},${user + '@example.test'},'A',${'local:' + user},${user + '@example.test'},'active',1,${at},${at})`);
+    await database.exec(sql`INSERT INTO account_preferences(user_id,console_background,dashboard_layout,updated_at) VALUES(${user},false,'{"version":2,"widgets":[]}',${at})`);
+    const kept = () => database.query(sql`SELECT user_id,console_background,dashboard_layout,updated_at FROM account_preferences`), before = await kept();
+    await copyFile(path.join(directory, migration), path.join(temporary, migration));
+    assert.deepEqual(await migrateDatabase(database, { directory: temporary }), { applied: 1, total: earlier.length + 1 });
+    assert.deepEqual(await kept(), before, 'the earlier row is unchanged');
+    assert.deepEqual(await database.query(sql`SELECT theme,scheme_light,scheme_dark FROM account_preferences`), [{ theme: null, scheme_light: null, scheme_dark: null }], 'an existing account has no stored choice');
+    const columns = await database.query(sql`SELECT column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_name='account_preferences' AND column_name IN ('theme','scheme_light','scheme_dark') ORDER BY ordinal_position`);
+    assert.deepEqual(columns.map(row => [row.column_name, row.data_type, row.is_nullable, row.column_default]), ['theme', 'scheme_light', 'scheme_dark'].map(name => [name, 'text', 'YES', null]), 'three nullable text columns');
+
+    const refused = constraint => error => error.code === '23514' && error.constraint_name === constraint;
+    const set = (theme, light, dark) => database.exec(sql`UPDATE account_preferences SET theme=${theme}::text,scheme_light=${light}::text,scheme_dark=${dark}::text WHERE user_id=${user}`);
+    for (const theme of ['light', 'dark', 'system']) await set(theme, null, null);
+    await assert.rejects(set('blue', null, null), refused('account_preferences_theme'), 'an unknown theme');
+    await assert.rejects(set('Dark', null, null), refused('account_preferences_theme'), 'the theme is lower case');
+    await set('dark', 'ember', 'prompt-blue');
+    await set(null, 'any-future-scheme', 'brand');
+    await assert.rejects(set(null, 'ember', null), refused('account_preferences_scheme_pair'), 'only the light scheme');
+    await assert.rejects(set(null, null, 'prompt-blue'), refused('account_preferences_scheme_pair'), 'only the dark scheme');
+    await database.exec(sql`DELETE FROM local_users WHERE id=${user}`);
+    assert.deepEqual(await database.query(sql`SELECT * FROM account_preferences`), [], 'deleting the account removes its row');
   } finally {
     await database.close();
     await rm(temporary, { recursive: true, force: true });

@@ -4,7 +4,7 @@
 // start page toasts), no Save button, and the command palette items unchanged. Panel harness, no browser.
 // The brand colors lead the scheme list only while the portal has a brand scheme. The switch Console background:
 // checked and blocked states, the promise keeps the state and a rejection rolls back with a toast, and the palette
-// action with the same effect.
+// action with the same effect. The Appearance field carries the hint that appearance and color scheme follow the account.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {panelHarness} from '../../support/panel-harness.mjs';
@@ -51,10 +51,19 @@ ok(html.indexOf('account-pref-scheme')<html.indexOf('account-pref-density')&&htm
  const germanHtml=german.html(german.load('ui/account/account-preferences.tsx').PreferencesCard,props);
  check(options(germanHtml,'account-pref-density').map(([,text])=>text),['Komfortabel','Kompakt'],'German options');
  ok(germanHtml.includes('Darstellungsdichte'),'German label');
+ ok(/<label class="sdx-field-label" for="account-pref-theme">Darstellung<\/label>[\s\S]*?<\/select>[\s\S]*?Darstellung und Farbschema gelten in jedem Browser, in dem du dich anmeldest\./.test(germanHtml),'the German appearance hint under the Appearance Select');
 }
 check(options(html,'account-pref-language'),[['en','English','en'],['de','Deutsch','de']],'Language: each option in its own language with lang');
 check(options(html,'account-pref-start').map(([value,text])=>[value,text]),[['dashboard','Dashboard'],['devices','All devices'],['alarms','Alarms']],'Start page: Dashboard, All devices, Alarms');
 ok(html.includes('This page opens when you sign in or open Nodiverna without a link.'),'the start page hint');
+{
+ // The Appearance field carries the account hint (kit Field hint, bound to the Select); the scheme field keeps its swatch hint.
+ const field=html.match(/<label class="sdx-field-label" for="account-pref-theme">[\s\S]*?(?=<label class="sdx-field-label" for="account-pref-scheme")/)?.[0]??'';
+ const hint=field.match(/<[^>]*id="([^"]+)"[^>]*>Your appearance and color scheme follow you to every browser where you sign in\.</);
+ ok(!!hint,'the appearance hint under the Appearance Select');
+ ok(!!hint&&new RegExp(`<select[^>]*id="account-pref-theme"[^>]*aria-describedby="${hint[1]}"|<select[^>]*aria-describedby="${hint[1]}"[^>]*id="account-pref-theme"`).test(field),'the Select names the hint as its description');
+ ok((html.match(/follow you to every browser/g)??[]).length===1,'the hint shows once');
+}
 check(options(html,'account-pref-scheme').map(([value])=>value),schemesFor('dark',{brand:false}).map(scheme=>scheme.id),'the schemes of the effective (dark) mode, without brand while the portal has no brand scheme');
 ok(!html.includes('role="switch"'),'no console background switch without its props');
 ok(html.includes('For the dark appearance')&&/data-scheme-swatch="aurora"/.test(html),'the dark hint with the swatch of the active scheme');
@@ -129,11 +138,11 @@ ok(consoleText.includes("if(data?.branding?.consoleBackground)items.push({id:'ac
 // Without setters the card uses the real ones.
 
 const source=fs.readFileSync('ui/account/account-preferences.tsx','utf8');
-ok(/setScheme=selectScheme/.test(source)&&/setStartPage=saveStartPage/.test(source)&&/\[theme,applyTheme\]=useTheme\(\)/.test(source)&&/\[locale,applyLocale\]=useLocale\(\)/.test(source),'the defaults are selectScheme, saveStartPage, applyTheme and the locale setter');
+ok(/setScheme=selectScheme/.test(source)&&/setStartPage=saveStartPage/.test(source)&&/\[theme,selectTheme\]=useTheme\(\)/.test(source)&&/changeTheme=setTheme\?\?selectTheme/.test(source)&&/\[locale,applyLocale\]=useLocale\(\)/.test(source),'the defaults are selectScheme, saveStartPage, selectTheme (the choices stored for the account) and the locale setter');
 
 // The command palette keeps its theme, scheme, language and start page actions.
 const consoleSource=fs.readFileSync('ui/shell/console.tsx','utf8');
-ok(consoleSource.replace(/\n\s*/g,'').includes('...themePaletteItems(applyTheme,locale),...schemePaletteItems(effectiveMode(currentTheme()),locale,undefined,data?.branding?.scheme!=null),...languagePaletteItems(locale,setLocale),...startPagePaletteItems(locale,()=>toast.success(t(\'startPage.saved\')))'),'the palette items stay');
+ok(consoleSource.replace(/\n\s*/g,'').includes('...themePaletteItems(selectTheme,locale),...schemePaletteItems(effectiveMode(currentTheme()),locale,undefined,data?.branding?.scheme!=null),...languagePaletteItems(locale,setLocale),...startPagePaletteItems(locale,()=>toast.success(t(\'startPage.saved\')))'),'the palette items stay');
 ok(consoleSource.includes('...densityPaletteItems(currentDensity(),applyDensity,locale),'),'the palette offers the other density');
 {
  const density=harness.load('ui/shell/density.tsx');

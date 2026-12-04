@@ -1,8 +1,10 @@
 // The personal display preferences (app/api/account/preferences/route.ts, lib/server/account-preferences.ts,
-// docs/branding.md) against an isolated PostgreSQL test database: the console background is on without a row; PUT
-// false needs the same origin and a live viewer, takes exactly {consoleBackground:boolean}, writes only the viewer's own
-// row (no audit row) and shows in GET /api/console as `preferences`; another account keeps its default; deleting an
-// account removes its row (FK cascade).
+// docs/branding.md, docs/device-workspace.md) against an isolated PostgreSQL test database: the console background is
+// on and theme and scheme are null without a row; PUT needs the same origin and a live viewer, takes a non-empty
+// partial {consoleBackground, theme, scheme}, refuses every other body without writing, writes only the given columns of
+// the viewer's own row (console_background and dashboard_layout stay, and the other way round; no audit row) and shows
+// in GET /api/console as `preferences`; a stored scheme id that is not offered reads as brand; another account keeps
+// its defaults; deleting an account removes its row (FK cascade).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {sourceDatabase,sourceLoader,sourceActor} from '../support/source-database.mjs';
@@ -11,7 +13,7 @@ import {sql} from '../../runtime/database.mjs';
 const origin='https://portal.test';
 const keyed=async response=>{const sent=await response.json();return [response.status,sent.messageKey];};
 
-test('the console background preference: default on, own row only, checks, the console answer and the cascade',async()=>{
+test('the account preferences: defaults, own row only, partial updates, checks, the console answer and the cascade',async()=>{
  const d=await sourceDatabase();
  try{
   let viewer=null;
@@ -28,25 +30,59 @@ test('the console background preference: default on, own row only, checks, the c
   const anna=withUser((await sourceActor(d,'anna@preferences.test',['view'])).actor),ben=withUser((await sourceActor(d,'ben@preferences.test',['*'])).actor);
   const put=(body,headers={origin})=>route.PUT(new Request(origin+'/api/account/preferences',{method:'PUT',body:typeof body==='string'?body:JSON.stringify(body),headers:{'content-type':'application/json',...headers}}));
   const stored=async()=>(await d.query(sql`SELECT user_id,console_background FROM account_preferences ORDER BY user_id`)).map(row=>[row.user_id,row.console_background]);
+  const columns=async who=>(await d.query(sql`SELECT console_background,dashboard_layout,theme,scheme_light,scheme_dark FROM account_preferences WHERE user_id=${who.id}`))[0]??null;
+  const defaults={consoleBackground:true,theme:null,scheme:null};
 
   // Default on, without a row.
-  assert.deepEqual([await preferences.accountPreferences(anna),await preferences.accountPreferences(ben)],[{consoleBackground:true},{consoleBackground:true}]);
+  assert.deepEqual([await preferences.accountPreferences(anna),await preferences.accountPreferences(ben)],[defaults,defaults]);
   // Refusals.
   assert.deepEqual(await keyed(await put({consoleBackground:false})),[401,'apiError.auth.loginRequired'],'no viewer');
   viewer=anna;
   assert.deepEqual(await keyed(await put({consoleBackground:false},{origin:'https://evil.test'})),[403,'apiError.request.invalidOrigin'],'another origin');
-  for(const body of [{consoleBackground:'no'},{},{consoleBackground:false,userId:ben.id},{console_background:false},'not json','[false]'])
+  const invalid=[{consoleBackground:'no'},{},{consoleBackground:false,userId:ben.id},{console_background:false},'not json','[false]',
+   {theme:'blue'},{theme:'Dark'},{theme:null},{theme:1},{theme:'dark',extra:true},{scheme:null},{scheme:'ember.prompt-blue'},{scheme:['ember','prompt-blue']},
+   {scheme:{light:'ember'}},{scheme:{light:'ember',dark:'ember'}},{scheme:{light:'prompt-blue',dark:'aurora'}},{scheme:{light:'nope',dark:'aurora'}},
+   {scheme:{light:'aurora',dark:'aurora',mode:'dark'}},{scheme:{light:'aurora',dark:'aurora'},consoleBackground:'yes'},{theme:'dark',scheme:{light:'aurora',dark:'unknown'}}];
+  for(const body of invalid)
    assert.deepEqual(await keyed(await put(body)),[400,'apiError.request.invalid'],JSON.stringify(body));
   assert.deepEqual(await stored(),[],'nothing stored');
   // PUT false: the viewer's own row, the answer, no audit row; the other account keeps its default.
   let response=await put({consoleBackground:false});
-  assert.deepEqual([response.status,await response.json()],[200,{consoleBackground:false}]);
+  assert.deepEqual([response.status,await response.json()],[200,{consoleBackground:false,theme:null,scheme:null}]);
   assert.deepEqual(await stored(),[[anna.id,false]],'only the viewer row');
-  assert.deepEqual([await preferences.accountPreferences(anna),await preferences.accountPreferences(ben)],[{consoleBackground:false},{consoleBackground:true}]);
-  assert.equal(Number((await d.one(sql`SELECT count(*) AS n FROM audit`)).n),0,'no audit row');
+  assert.deepEqual([await preferences.accountPreferences(anna),await preferences.accountPreferences(ben)],[{consoleBackground:false,theme:null,scheme:null},defaults]);
   response=await put({consoleBackground:true});
-  assert.deepEqual(await response.json(),{consoleBackground:true},'and on again');
+  assert.deepEqual(await response.json(),{consoleBackground:true,theme:null,scheme:null},'and on again');
   await put({consoleBackground:false});
+
+  // The appearance and the color scheme: only the given columns change; the console background and the Dashboard layout stay.
+  await d.exec(sql`UPDATE account_preferences SET dashboard_layout='{"version":2,"widgets":[]}' WHERE user_id=${anna.id}`);
+  response=await put({theme:'dark'});
+  assert.deepEqual([response.status,await response.json()],[200,{consoleBackground:false,theme:'dark',scheme:null}],'the theme alone');
+  assert.deepEqual(await columns(anna),{console_background:false,dashboard_layout:'{"version":2,"widgets":[]}',theme:'dark',scheme_light:null,scheme_dark:null},'console_background and dashboard_layout stay');
+  response=await put({scheme:{light:'ember',dark:'prompt-blue'}});
+  assert.deepEqual(await response.json(),{consoleBackground:false,theme:'dark',scheme:{light:'ember',dark:'prompt-blue'}},'the scheme alone, both columns');
+  assert.deepEqual(await columns(anna),{console_background:false,dashboard_layout:'{"version":2,"widgets":[]}',theme:'dark',scheme_light:'ember',scheme_dark:'prompt-blue'});
+  response=await put({consoleBackground:true});
+  assert.deepEqual(await response.json(),{consoleBackground:true,theme:'dark',scheme:{light:'ember',dark:'prompt-blue'}},'the console background alone keeps theme and scheme');
+  response=await put({theme:'system',scheme:{light:'aurora',dark:'inkberry'},consoleBackground:false});
+  assert.deepEqual(await response.json(),{consoleBackground:false,theme:'system',scheme:{light:'aurora',dark:'inkberry'}},'a combined body');
+  assert.equal((await columns(anna)).dashboard_layout,'{"version":2,"widgets":[]}','the Dashboard layout still stays');
+  const before=await columns(anna);
+  for(const body of invalid)assert.deepEqual(await keyed(await put(body)),[400,'apiError.request.invalid'],'after a save: '+JSON.stringify(body));
+  assert.deepEqual(await columns(anna),before,'a refused body writes nothing');
+  // A new row from a theme alone: the console background starts on.
+  viewer=ben;
+  response=await put({theme:'light'});
+  assert.deepEqual(await response.json(),{consoleBackground:true,theme:'light',scheme:null},'a first row from the theme alone');
+  await d.exec(sql`DELETE FROM account_preferences WHERE user_id=${ben.id}`);
+  viewer=anna;
+  assert.deepEqual(await preferences.accountPreferences(ben),defaults,'the other account keeps its defaults');
+  // A stored id that is not offered (a removed scheme, or written by hand) reads as brand for its mode.
+  await d.exec(sql`UPDATE account_preferences SET scheme_light='gone',scheme_dark='ember' WHERE user_id=${anna.id}`);
+  assert.deepEqual((await preferences.accountPreferences(anna)).scheme,{light:'brand',dark:'brand'},'unknown and not-offered ids read as brand');
+  await d.exec(sql`UPDATE account_preferences SET scheme_light='ember',scheme_dark='prompt-blue' WHERE user_id=${anna.id}`);
+  assert.equal(Number((await d.one(sql`SELECT count(*) AS n FROM audit`)).n),0,'no audit row');
 
   // GET /api/console carries the viewer's preferences.
   const consoleAnswer=async who=>{
@@ -73,8 +109,8 @@ test('the console background preference: default on, own row only, checks, the c
    assert.equal(answer.status,200,await answer.clone().text());
    return (await answer.json()).preferences;
   };
-  assert.deepEqual(await consoleAnswer(anna),{consoleBackground:false,pinnedDeviceIds:[]},'the console shows the stored value');
-  assert.deepEqual(await consoleAnswer(ben),{consoleBackground:true,pinnedDeviceIds:[]},'another account keeps the default');
+  assert.deepEqual(await consoleAnswer(anna),{consoleBackground:false,theme:'system',scheme:{light:'ember',dark:'prompt-blue'},pinnedDeviceIds:[]},'the console shows the stored values');
+  assert.deepEqual(await consoleAnswer(ben),{consoleBackground:true,theme:null,scheme:null,pinnedDeviceIds:[]},'another account keeps the defaults, never the values of another');
 
   // Deleting the account removes its row.
   await d.exec(sql`DELETE FROM role_assignments WHERE principal_id=${anna.id}`);
