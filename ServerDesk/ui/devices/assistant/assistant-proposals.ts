@@ -4,7 +4,7 @@
 // history question of a follow-up. Pure: no React, no network, so the view
 // tests run it with fakes. The server checks every run again.
 import type {Server,Viewer} from '@/lib/types';
-import type {AssistantProposal} from '@/lib/assistant-config';
+import type {AssistantProposal,AssistantScriptGrant} from '@/lib/assistant-config';
 import {assistantFinalJobStates,scriptLineCount} from '@/lib/assistant-config';
 import {jobRequirements} from '@/lib/jobs/requirements';
 import {assistantActionNeedsStepUp} from '@/lib/step-up';
@@ -46,6 +46,14 @@ export function runPayload(proposal:AssistantProposal,serverId:string):Record<st
  const command=proposal.type==='powershell'?{type:'powershell',script:proposal.script,timeoutSeconds:proposal.timeoutSeconds}:{type:'action',kind:proposal.kind,params:proposal.params};
  return {action:'run',serverId,command,confirm:true};
 }
+/**
+ * The conversation of a script run (lib/step-up.ts, rule 5): its id, the grant
+ * it holds now (unexpired, for this device) and what drops that grant when the
+ * server refuses it.
+ */
+export type ScriptConversation={id:string;grant?:AssistantScriptGrant;dropGrant?:()=>void};
+/** The run payload without a conversation grant: the resend after a refused grant carries the new proof instead. */
+export const withoutScriptGrant=(payload:Record<string,unknown>)=>Object.fromEntries(Object.entries(payload).filter(([key])=>key!=='scriptGrant'));
 /** A read-only action runs on the click; a changing action and every script open a confirmation first. */
 export const needsConfirmation=(proposal:AssistantProposal)=>proposal.type==='powershell'||!proposal.readOnly;
 /** The send options of a run through the console action: the assistant route and the toast. */
@@ -65,15 +73,26 @@ function proposalWarning(proposal:AssistantProposal,t:Translate):string|undefine
  * action and every script. The GPU driver and a shutdown add their concrete
  * consequence after an empty line. A script also needs a fresh step-up proof
  * (lib/step-up.ts, as the terminal): the MFA dialog opens before it is sent.
+ * With its conversation a script says after an empty line whether MFA
+ * follows: the first script of a conversation asks, and its answer brings the
+ * conversation grant. With a held grant the script carries it and no MFA
+ * dialog opens first; a refused grant is dropped, and the MFA dialog resends
+ * the script once with the new proof instead.
  */
-export function proposalConfirmation(proposal:AssistantProposal,server:Pick<Server,'id'|'name'>,t:Translate,locale:Locale,onSettled:(outcome:ConfirmationOutcome)=>void):Confirmation{
- const script=proposal.type==='powershell',payload=runPayload(proposal,server.id),warning=proposalWarning(proposal,t);
+export function proposalConfirmation(proposal:AssistantProposal,server:Pick<Server,'id'|'name'>,t:Translate,locale:Locale,onSettled:(outcome:ConfirmationOutcome)=>void,conversation?:ScriptConversation):Confirmation{
+ const script=proposal.type==='powershell',warning=proposalWarning(proposal,t);
+ const scripted=script?conversation:undefined,grant=scripted?.grant;
+ const payload:Record<string,unknown>={...runPayload(proposal,server.id),...(scripted?{conversationId:scripted.id}:{}),...(grant?{scriptGrant:grant.token}:{})};
+ const stepUp=assistantActionNeedsStepUp(payload.action,payload.command);
+ const mfa=scripted?['',t(grant?'assistant.confirm.powershellConfirmed':'assistant.confirm.powershellMfaOnce')]:[];
  return {
   title:t('assistant.confirm.title',{command:script?t('assistant.proposal.powershell'):proposalCommand(proposal,t,locale),device:server.name}),
-  description:[t(script?'assistant.confirm.powershellText':'assistant.confirm.text'),...(warning?['',warning]:[])].join('\n'),
+  description:[t(script?'assistant.confirm.powershellText':'assistant.confirm.text'),...mfa,...(warning?['',warning]:[])].join('\n'),
   lines:[{label:t('assistant.confirm.device'),value:server.name},{label:t('assistant.confirm.command'),value:proposalCommand(proposal,t,locale)}],
   confirmLabel:t('assistant.proposal.run'),tone:script||proposal.disruptive?'danger':'default',
-  payload,...runOptions(t),onSettled,...(assistantActionNeedsStepUp(payload.action,payload.command)?{stepUpFirst:true}:{}),
+  payload,...runOptions(t),onSettled,
+  ...(stepUp&&!grant?{stepUpFirst:true}:{}),
+  ...(stepUp&&grant?{stepUpRefused:(sent:Record<string,unknown>)=>{scripted?.dropGrant?.();return withoutScriptGrant(sent);}}:{}),
  };
 }
 

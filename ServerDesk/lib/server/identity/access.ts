@@ -293,7 +293,7 @@ export async function requireDevice(v:Viewer,id:string,permission:Permission='vi
  const device=await db().one<DeviceRow>(sql`SELECT id,name,created_at,last_seen,management,snapshot,revoked,agent_public_key FROM servers WHERE id=${id} AND revoked=0 AND ${customerAccessGuard(sql`servers.customer_id`,sql`${principal(v)}`)}`);if(!device)throw new HttpError('apiError.device.notFound');if(!await guardPasses(devicePermissionGuard(sql`${id}`,sql`${principal(v)}`,permission)))throw new HttpError('apiError.access.devicePermissionMissing',{permission});return device;
 }
 export async function revokePrincipalProofs(key:string){await commitAll([
- ...(['mfa_authenticator_challenges','mfa_management_proofs','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges'] as const).map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal=${key}`),
+ ...(['mfa_authenticator_challenges','mfa_management_proofs','assistant_script_grants','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges'] as const).map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal=${key}`),
  sql`DELETE FROM local_auth_sessions WHERE user_id IN (SELECT id FROM local_users WHERE auth_principal=${key})`,
  sql`UPDATE terminal_sessions SET state='closed',error='serverMessage.access.userRightsChanged' WHERE principal=${key} AND state IN ('opening','open')`,
  sql`UPDATE rdp_sessions SET state='closed',key_envelope=NULL,error='serverMessage.access.userRightsChanged' WHERE principal=${key} AND state IN ('opening','open')`,

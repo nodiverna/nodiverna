@@ -17,7 +17,12 @@
 // 4. irreversible removal: removing devices from the portal, deleting a
 //    device group that still has a device or a devicegroup role assignment,
 //    and deleting a customer (it can end the customer boundary);
-// 5. unrestricted execution: the SYSTEM terminal and assistant PowerShell scripts;
+// 5. unrestricted execution: the SYSTEM terminal and assistant PowerShell scripts
+//    (the first script of an assistant conversation asks; its proof issues a
+//    conversation grant, and later scripts of the same conversation, on the
+//    same device, in the same MFA login session run with it for at most
+//    assistantScriptGrantLifetimeMs; each script still needs its confirmation,
+//    the terminal right, Management mode and every other check);
 // 6. instance-wide security settings: the automatic logout, the MFA after it,
 //    the sign-in with Microsoft Entra ID, saving an assistant provider key
 //    (it decides which provider account receives device data), and a
@@ -108,10 +113,21 @@ export const customerRoutineActions:ReadonlySet<string>=new Set(['create','set-s
 /**
  * Rule 5, unrestricted execution: an /api/assistant run of a PowerShell script
  * runs any code as SYSTEM, like opening the terminal, and needs a fresh proof.
- * A run of an allow-listed portal action, a question and a follow-up rely on
- * the login session (with requireMfa for changing actions, as in the console).
+ * The proof of the first script of a conversation also issues a conversation
+ * grant (scriptGrant): a later script of the same conversation on the same
+ * device in the same MFA login session can carry the grant instead of a new
+ * proof until it expires. The grant counts only for this run; no other step-up
+ * action accepts it. A run of an allow-listed portal action, a question and a
+ * follow-up rely on the login session (with requireMfa for changing actions,
+ * as in the console).
  */
 export const assistantStepUpCommands:ReadonlySet<string>=new Set(['powershell']);
+/**
+ * The lifetime of a conversation grant: 1 hour from the first script, as the
+ * absolute lifetime of a terminal session, and never past the end of the MFA
+ * login session. It does not renew.
+ */
+export const assistantScriptGrantLifetimeMs=3_600_000;
 
 const listed=(actions:ReadonlySet<string>,action:unknown)=>typeof action==='string'&&actions.has(action);
 /** Whether an /api/assistant request needs a fresh step-up proof: a run whose command is a PowerShell script. */

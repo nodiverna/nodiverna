@@ -358,6 +358,13 @@
       "when": 1796139573429,
       "tag": "0050_portal_releases",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796391828459,
+      "tag": "0051_assistant_script_grants",
+      "breakpoints": true
     }
   ]
 }

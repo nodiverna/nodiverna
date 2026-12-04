@@ -17,7 +17,8 @@ import {api,message} from '@/ui/base/api';
 import {Btn,Card,Drawer,Empty,EntranceList,Facts,IconBtn,IconTile,Notice,Skeleton,StatusPill,cx,relativeTime,type StatusKind} from '@/ui/kit/kit';
 import {RetryAction} from '@/ui/kit/analysis-tab';
 import {useLocale,useT,type Translate} from '@/ui/base/locale';
-import {finalStateWord,needsConfirmation,proposalBlockedReason,proposalConfirmation,proposalLabel,resultQuestion,runOptions,runPayload,trackAssistantJob,type PolledJob} from '@/ui/devices/assistant/assistant-proposals';
+import {finalStateWord,needsConfirmation,proposalBlockedReason,proposalConfirmation,proposalLabel,resultQuestion,runOptions,runPayload,trackAssistantJob,type PolledJob,type ScriptConversation} from '@/ui/devices/assistant/assistant-proposals';
+import {assistantScriptGrants,type ScriptGrantStore} from '@/ui/devices/assistant/assistant-script-grants';
 import {activeConversation,changeSessionStore,keepConversation,nextMessageNumber,normalizeConversation,openStoredConversation,readSessionStore,runHandlersFor,showConversation,startNewConversation,type RunHandlers,type AssistantMessage,type ConversationStore,type EarlierConversation,type ProposalRun,type StoredConversation} from '@/ui/devices/assistant/assistant-conversations';
 import '@/ui/devices/assistant/assistant.css';
 
@@ -317,15 +318,20 @@ export type AssistantAction=(payload:Record<string,unknown>,onSettled?:(outcome:
  * changes only on the outcome: a cancelled confirmation or MFA prompt leaves
  * it as it was. The handlers are taken when the run starts, so an outcome that
  * comes back after the user left the conversation changes nothing there or in
- * the conversation shown now.
+ * the conversation shown now. A script of a conversation uses the grant that
+ * an earlier script of the same conversation on this device received
+ * (assistant-script-grants.ts, in memory only); the answer of a first script
+ * keeps its grant for the conversation, also after the user left it.
  */
-export function runProposal(proposal:AssistantProposal,{server,t,locale,conversation,onConfirm,onAction}:{server:Pick<Server,'id'|'name'>;t:Translate;locale:Parameters<typeof proposalConfirmation>[3];conversation:Pick<AssistantConversation,'runHandlers'>;onConfirm?:(confirmation:Confirmation)=>void;onAction?:AssistantAction}){
- const run=conversation.runHandlers();
+export function runProposal(proposal:AssistantProposal,{server,t,locale,conversation,onConfirm,onAction,grants=assistantScriptGrants,now=Date.now}:{server:Pick<Server,'id'|'name'>;t:Translate;locale:Parameters<typeof proposalConfirmation>[3];conversation:Pick<AssistantConversation,'runHandlers'>&Partial<Pick<AssistantConversation,'id'>>;onConfirm?:(confirmation:Confirmation)=>void;onAction?:AssistantAction;grants?:ScriptGrantStore;now?:()=>number}){
+ const run=conversation.runHandlers(),conversationId=conversation.id;
+ const script:ScriptConversation|undefined=proposal.type==='powershell'&&conversationId?{id:conversationId,grant:grants.get(conversationId,server.id,now()),dropGrant:()=>grants.drop(conversationId,server.id)}:undefined;
  const settle=(outcome:ConfirmationOutcome)=>{
+  if(outcome.ok&&outcome.scriptGrant&&script)grants.keep(script.id,server.id,outcome.scriptGrant);
   if(outcome.ok){if(outcome.id)run.started(proposal,outcome.id);else run.sending(proposal.id,false);}
   else run.refused(proposal.id,outcome.message??t('console.actionFailed'));
  };
- if(needsConfirmation(proposal)){onConfirm?.(proposalConfirmation(proposal,server,t,locale,settle));return;}
+ if(needsConfirmation(proposal)){onConfirm?.(proposalConfirmation(proposal,server,t,locale,settle,script));return;}
  if(!onAction)return;
  run.sending(proposal.id,true);
  void onAction(runPayload(proposal,server.id),settle,runOptions(t)).finally(()=>run.sending(proposal.id,false));

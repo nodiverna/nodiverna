@@ -21,7 +21,9 @@ import {issueFields} from '../errors/issues';
 import {gpuDriverJobActive,noActiveGpuDriverJob,resolveGpuDriverJob} from './gpu-drivers/device';
 import {defenderStateBlock,isDefenderJobKind,type DefenderStateBlock} from '../../defender';
 import {diagnosticDefinitions,diagnosticTarget,isDiagnosticKind,type DiagnosticKind} from '../../diagnostics';
-import {queueAuditedJob,queueAuditedJobWithProof,waitingJobCount,type JobAudit} from './job-records';
+import {consumedJobProof,queueAuditedJob,queueAuditedJobWithStepUp,waitingJobCount,type JobAdmission,type JobAudit} from './job-records';
+import {scriptGrantAdmission,scriptGrantAnswer,scriptGrantIssue,type ScriptGrantIssue} from '../identity/script-grants';
+import type {AssistantScriptGrant} from '../../assistant-config';
 import type {ApiErrorKey} from '../../errors/api-error-keys';
 import type {ServerSnapshot,Viewer} from '../../types';
 
@@ -33,12 +35,20 @@ const notOnDomainController=['join-domain','leave-domain','rename-computer','cre
 /** The input of one queue call: the device, the kind, its raw parameters and the confirmation flag. */
 export type DeviceJobInput={serverId:unknown;kind:unknown;params:unknown;confirm:unknown};
 /**
+ * The step-up admission of unrestricted execution (lib/step-up.ts, rule 5),
+ * read after every other check. managementToken: a fresh step-up proof,
+ * consumed with the job; grantFor also writes the conversation grant of an
+ * assistant script with it (lib/server/identity/script-grants.ts). scriptGrant:
+ * the live conversation grant of the same conversation admits the job instead
+ * and stays.
+ */
+export type StepUpAdmission={managementToken:unknown;grantFor?:{conversationId:string}}|{scriptGrant:unknown;conversationId:unknown};
+/**
  * more: device audit rows that commit with the job, built from the new job ID
  * (for example assistant.run). stepUp: the job is unrestricted execution and
- * needs a fresh step-up proof (lib/step-up.ts), read after every other check
- * and consumed with the job.
+ * needs a step-up admission (StepUpAdmission).
  */
-export type QueueOptions={more?:(jobId:string)=>JobAudit[];stepUp?:{managementToken:unknown}};
+export type QueueOptions={more?:(jobId:string)=>JobAudit[];stepUp?:StepUpAdmission};
 /** The definition of an operation job: the audit action, whether it only reads, and its parameter schema. */
 export type OperationDefinition={label:string;readOnly:boolean;schema:z.ZodTypeAny};
 
@@ -57,7 +67,7 @@ export async function queueDeviceOperation(request:Request,v:Viewer,input:Device
  * for the kinds of lib/management.ts; the assistant calls it for its
  * PowerShell job with its own definition and target.
  */
-export async function queueOperationJob(request:Request,v:Viewer,input:{serverId:string;kind:string;definition:OperationDefinition;params:unknown;confirm:unknown;target?:(params:Record<string,unknown>)=>string},options:QueueOptions={}):Promise<{id:string}>{
+export async function queueOperationJob(request:Request,v:Viewer,input:{serverId:string;kind:string;definition:OperationDefinition;params:unknown;confirm:unknown;target?:(params:Record<string,unknown>)=>string},options:QueueOptions={}):Promise<{id:string;scriptGrant?:AssistantScriptGrant}>{
  const {serverId,kind:jobKind,definition}=input;
  // The base right loads the device; rights that depend on parameters follow after parsing.
  const kind=jobRequirements(jobKind,{}),[deviceRight,...baseRights]=kind.permissions;
@@ -93,13 +103,25 @@ export async function queueOperationJob(request:Request,v:Viewer,input:{serverId
  const refused=async()=>gpuDriver&&await gpuDriverJobActive(serverId)?new HttpError('apiError.gpuDriver.jobActive'):new HttpError('apiError.console.queueChanged');
  const job={id,serverId,kind:jobKind,target,parameters:JSON.stringify(params),at:time,actor:v.id,actorEmail:v.label.trim().toLowerCase(),actorPrincipal:principal(v)},audit={actor:v.label,action:definition.label,target:s.name+(target?' / '+target:'')},more=options.more?.(id)??[];
  if(options.stepUp){
-  // A missing or used proof answers MFA_STEP_UP_REQUIRED: the client opens the step-up dialog and resends once with the new token.
-  const {prepareManagementAuthorization}=await import('../identity/rbac');
-  const proof=await prepareManagementAuthorization(request,v,options.stepUp.managementToken);
-  const written=await queueAuditedJobWithProof(job,authorization,MAX_QUEUED_JOBS,audit,more,proof);
-  if(!written.confirmed)throw new HttpError('apiError.mfa.proofExpired');
+  // A missing or used proof and a grant that does not match answer MFA_STEP_UP_REQUIRED:
+  // the client opens the step-up dialog and resends once with the new token.
+  const stepUp=options.stepUp;let admission:JobAdmission,grant:ScriptGrantIssue|null=null,refusal:ApiErrorKey;
+  if('scriptGrant' in stepUp){
+   admission={guard:await scriptGrantAdmission(request,v,{token:stepUp.scriptGrant,serverId,conversationId:stepUp.conversationId}),after:[]};
+   refusal='apiError.mfa.stepUpRequired';
+  }else{
+   const {prepareManagementAuthorization}=await import('../identity/rbac');
+   const proof=await prepareManagementAuthorization(request,v,stepUp.managementToken);
+   if(stepUp.grantFor)grant=await scriptGrantIssue({key:proof.key,sessionHash:proof.sessionHash,serverId,conversationId:stepUp.grantFor.conversationId,jobId:id});
+   // The grant goes before the proof delete; both write only with the job.
+   admission={guard:proof.guard,after:[...grant?.statements??[],consumedJobProof(proof,id)]};
+   refusal='apiError.mfa.proofExpired';
+  }
+  const written=await queueAuditedJobWithStepUp(job,authorization,MAX_QUEUED_JOBS,audit,more,admission);
+  if(!written.confirmed)throw new HttpError(refusal);
   if(!written.inserted)throw await refused();
-  return {id};
+  const scriptGrant=grant?scriptGrantAnswer(grant.token,written.after[grant.statements.length-1]?.rows):undefined;
+  return scriptGrant?{id,scriptGrant}:{id};
  }
  const inserted=await queueAuditedJob(job,authorization,MAX_QUEUED_JOBS,audit,more);
  if(!inserted)throw await refused();

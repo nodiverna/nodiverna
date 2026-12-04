@@ -329,7 +329,7 @@ try{
  const psJob=ran.body.id,hash=crypto.createHash('sha256').update(psScript).digest('hex').slice(0,12);
  check(await d.one(sql`SELECT action,target,parameters,actor FROM jobs WHERE id=${psJob}`),{action:'assistant-powershell',target:`${longLine.slice(0,119)}… / ${hash}`,parameters:JSON.stringify({script:psScript,timeoutSeconds:60}),actor:operator.id},'the job: the parameters for the agent, the first line and the hash as its target');
  rows=await d.query(sql`SELECT action,target FROM audit WHERE server_id=${managed} AND action IN ('assistant.powershell','assistant.run') ORDER BY id DESC LIMIT 2`);
- check(rows.reverse(),[{action:'assistant.powershell',target:`SRV-MANAGED / ${longLine.slice(0,119)}… / ${hash}`},{action:'assistant.run',target:JSON.stringify({kind:'assistant-powershell',jobId:psJob})}],'the audit row names the device, the first line (120 characters) and the hash');
+ check(rows.reverse(),[{action:'assistant.powershell',target:`SRV-MANAGED / ${longLine.slice(0,119)}… / ${hash}`},{action:'assistant.run',target:JSON.stringify({kind:'assistant-powershell',jobId:psJob,mfa:'step-up'})}],'the audit row names the device, the first line (120 characters) and the hash; assistant.run names the step-up proof');
  ok(rows.every(row=>!row.target.includes('SECRET-SECOND-LINE')),'never the whole script');
  const psBefore=await jobCount();
  check(code(await run(noTerminal,managed,psCommand)),[403,'FORBIDDEN','apiError.access.devicePermissionMissing'],'a script needs terminal');

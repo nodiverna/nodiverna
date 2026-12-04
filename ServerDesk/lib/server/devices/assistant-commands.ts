@@ -17,15 +17,15 @@ import {defenderStateBlock,isDefenderJobKind} from '../../defender';
 import {gpuDriverGroups} from '../../gpu-drivers/installed';
 import {agentMessageText,agentResultFields} from '../../agent-messages';
 import {ownDeviceJob,type OwnJobRow} from './job-records';
-import {queueDeviceOperation,queueDiagnosticJob,queueOperationJob,type QueueOptions} from './device-job-queue';
+import {queueDeviceOperation,queueDiagnosticJob,queueOperationJob,type QueueOptions,type StepUpAdmission} from './device-job-queue';
 import {cappedResult,assistantToolLimits} from './assistant-tools';
 import {assistantActionNeedsStepUp} from '../../step-up';
 import {translate} from '../../i18n/translate';
 import type {Locale} from '../../i18n/locale';
 import type {ToolOutcome,ToolSpec} from './assistant-provider';
 import type {ServerSnapshot,Viewer} from '../../types';
-import {assistantCommandKinds,assistantCommandLimits,assistantFinalJobStates,assistantPowerShellKind,isAssistantCommandKind,scriptFirstLine,validAssistantReason,validAssistantScript,validAssistantTimeout,
- type AssistantCommandKind,type AssistantProposal,type AssistantProposalRefusal} from '../../assistant-config';
+import {assistantCommandKinds,assistantCommandLimits,assistantFinalJobStates,assistantPowerShellKind,isAssistantCommandKind,scriptFirstLine,validAssistantConversationId,validAssistantReason,validAssistantScript,validAssistantTimeout,
+ type AssistantCommandKind,type AssistantProposal,type AssistantProposalRefusal,type AssistantScriptGrant} from '../../assistant-config';
 
 // ---- What can run now ---------------------------------------------------------------
 
@@ -197,13 +197,19 @@ export const scriptTarget=(script:string)=>`${scriptFirstLine(script)} / ${scrip
  * POST /api/assistant {action:'run', serverId, command, confirm}: queues one
  * job with the checks, errors and audit row of the same action in the console,
  * and one more device audit row assistant.run in the same transaction. A
- * script also needs a fresh step-up proof (lib/step-up.ts, rule 5), as the
- * terminal does: it is read after every other check and consumed with the job.
+ * script also needs a step-up admission (lib/step-up.ts, rule 5), read after
+ * every other check: a fresh proof (managementToken), consumed with the job,
+ * as the terminal does; with a valid conversationId the proof also issues the
+ * conversation grant of the answer's scriptGrant. Without managementToken a
+ * scriptGrant of the same conversation admits the script instead
+ * (lib/server/identity/script-grants.ts). assistant.run names which one
+ * admitted a script (mfa: step-up or conversation). A portal action ignores
+ * scriptGrant and conversationId.
  */
-export async function runAssistantCommand(request:Request,v:Viewer,p:Record<string,unknown>):Promise<{id:string}>{
+export async function runAssistantCommand(request:Request,v:Viewer,p:Record<string,unknown>):Promise<{id:string;scriptGrant?:AssistantScriptGrant}>{
  const command=p.command,invalid=()=>new HttpError('apiError.assistant.commandInvalid');
  if(!record(command))throw invalid();
- const runRow=(kind:string):QueueOptions=>({more:jobId=>[{actor:v.label,action:'assistant.run',target:JSON.stringify({kind,jobId})}]});
+ const runRow=(kind:string,mfa?:'step-up'|'conversation'):QueueOptions=>({more:jobId=>[{actor:v.label,action:'assistant.run',target:JSON.stringify(mfa?{kind,jobId,mfa}:{kind,jobId})}]});
  if(command.type==='action'){
   const kind=command.kind;
   if(!isAssistantCommandKind(kind))throw invalid();
@@ -212,8 +218,12 @@ export async function runAssistantCommand(request:Request,v:Viewer,p:Record<stri
  }
  if(command.type==='powershell'){
   if(!guid(p.serverId))throw new HttpError('apiError.request.invalidAction');
+  // A proof wins over a grant sent with it; without either, the proof path answers the step-up error.
+  const needsStepUp=assistantActionNeedsStepUp(p.action,command),byGrant=needsStepUp&&(p.managementToken===undefined||p.managementToken===null)&&p.scriptGrant!==undefined&&p.scriptGrant!==null;
+  const stepUp:StepUpAdmission=byGrant?{scriptGrant:p.scriptGrant,conversationId:p.conversationId}
+   :{managementToken:p.managementToken,...(validAssistantConversationId(p.conversationId)?{grantFor:{conversationId:p.conversationId}}:{})};
   return queueOperationJob(request,v,{serverId:p.serverId,kind:assistantPowerShellKind,definition:{label:'assistant.powershell',readOnly:false,schema:powershellSchema},
-   params:{script:command.script,timeoutSeconds:command.timeoutSeconds},confirm:p.confirm,target:params=>scriptTarget(String(params.script))},{...runRow(assistantPowerShellKind),...(assistantActionNeedsStepUp(p.action,command)?{stepUp:{managementToken:p.managementToken}}:{})});
+   params:{script:command.script,timeoutSeconds:command.timeoutSeconds},confirm:p.confirm,target:params=>scriptTarget(String(params.script))},{...runRow(assistantPowerShellKind,needsStepUp?byGrant?'conversation':'step-up':undefined),...(needsStepUp?{stepUp}:{})});
  }
  throw invalid();
 }

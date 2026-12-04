@@ -5,7 +5,8 @@
 // question with Ask again, the source line per key, Settings › AI assistant
 // (Owners only, the organization card, the customer card with its count,
 // search and empty state), the personal card on the account page without any
-// subscription option, the palette entries and the help topic. No server.
+// subscription option, the palette entries and the help topic; one MFA per
+// conversation for scripts (the grant in memory, its refusal and resend). No server.
 import '../../support/register.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -248,6 +249,74 @@ check([mfa.prompted,mfa.posts.length,mfa.posts.map(([,endpoint])=>endpoint),mfa.
 check(mfa.posts[0][0],mfa.posts[1][0],'the resend is the same run');
 mfa=await mfaRun(false);
 check([mfa.prompted,mfa.posts.length,mfa.outcomes],[true,1,[]],'a cancelled MFA prompt sends nothing more and leaves the card unchanged');
+
+// One MFA per conversation (lib/step-up.ts, rule 5): the first script asks, its answer brings the grant, later scripts of the
+// same conversation on the same device carry it without the MFA dialog; a refused grant is dropped and the MFA dialog
+// resends once with the new proof. The grants live in memory only.
+{
+ const {scriptGrantStore}=await import('../../../ui/devices/assistant/assistant-script-grants.ts');
+ const {withoutScriptGrant}=await import('../../../ui/devices/assistant/assistant-proposals.ts');
+ const de=(key,params)=>translate('de',key,params);
+ const conversationA='c-11111111-2222-4333-8444-555555555555',conversationB='c-66666666-7777-4888-9999-000000000000',later=Date.now()+3_600_000;
+ const held={token:'a'.repeat(64),expiresAt:later};
+ // The confirmation without and with a held grant.
+ const first=proposalConfirmation(script,operatorServer,t,'en',noop,{id:conversationA});
+ check([first.payload.conversationId,'scriptGrant' in first.payload,first.stepUpFirst,'stepUpRefused' in first],[conversationA,false,true,false],'without a grant: the payload names the conversation and the MFA dialog opens first');
+ check(first.description,'The script runs as SYSTEM on the device. Run it only if you understand every line.\n\nNext, you confirm MFA. Other scripts in this conversation then run without MFA for 1 hour.','the description says that MFA follows once');
+ check(proposalConfirmation(script,operatorServer,de,'de',noop,{id:conversationA}).description,'Das Skript läuft als SYSTEM auf dem Gerät. Führe es nur aus, wenn du jede Zeile verstehst.\n\nDanach bestätigst du MFA. Weitere Skripte in diesem Gespräch laufen dann 1 Stunde lang ohne MFA.','the German sentence in Du-Form');
+ const confirmed=proposalConfirmation(script,operatorServer,t,'en',noop,{id:conversationA,grant:held});
+ check([confirmed.payload.conversationId,confirmed.payload.scriptGrant,'stepUpFirst' in confirmed,typeof confirmed.stepUpRefused,confirmed.tone,confirmed.confirmLabel,confirmed.title],[conversationA,held.token,false,'function','danger','Run on device',`Run PowerShell script on ${server.name}?`],'with a grant: the payload carries it, no MFA dialog first, the dialog still opens with the danger tone');
+ check(confirmed.description,'The script runs as SYSTEM on the device. Run it only if you understand every line.\n\nYou confirmed MFA in this conversation, so this script runs without asking again.','the description says that MFA was confirmed');
+ check(proposalConfirmation(script,operatorServer,de,'de',noop,{id:conversationA,grant:held}).description.split('\n').at(-1),'Du hast MFA in diesem Gespräch schon bestätigt. Dieses Skript läuft deshalb ohne neue MFA-Abfrage.','the German sentence');
+ const actionConfirm=proposalConfirmation(restart,operatorServer,t,'en',noop,{id:conversationA,grant:held});
+ check(['conversationId' in actionConfirm.payload,'scriptGrant' in actionConfirm.payload,actionConfirm.description],[false,false,restartConfirm.description],'a portal action sends neither field and keeps its description');
+ check(withoutScriptGrant({action:'run',scriptGrant:'x',conversationId:conversationA}),{action:'run',conversationId:conversationA},'the resend drops only the grant');
+
+ // runProposal with a store: the first answer keeps the grant, the second script carries it.
+ const store=scriptGrantStore(),fakeStorage=new Map(),previousStorage=globalThis.sessionStorage;
+ globalThis.sessionStorage={getItem:key=>fakeStorage.get(key)??null,setItem:(key,value)=>fakeStorage.set(key,String(value)),removeItem:key=>fakeStorage.delete(key),clear:()=>fakeStorage.clear(),key:index=>[...fakeStorage.keys()][index]??null,get length(){return fakeStorage.size;}};
+ const conversationOf=id=>({id,runHandlers:()=>({sending:noop,refused:noop,started:noop})});
+ const confirmFor=(id,serverValue=operatorServer,now=Date.now())=>{let value;runProposal(script,{server:serverValue,t,locale:'en',conversation:conversationOf(id),onConfirm:next=>{value=next;},grants:store,now:()=>now});return value;};
+ const send=async(confirmation,replies,verify)=>{
+  const posts=[],outcomes=[];let retry=null;
+  const deps={demo:false,canOffboard:()=>false,post:async body=>{posts.push(body);return replies.shift();},openStepUp:next=>{retry=next;},toast:{success:noop,error:noop},onRemoved:noop,refresh:noop,setSaving:noop,locale:'en',onSettled:outcome=>{outcomes.push(outcome);confirmation.onSettled(outcome);}};
+  const options=confirmationOptions(confirmation);
+  deps.action=next=>runConsoleAction(next,deps,options);
+  await runConsoleAction(confirmation.payload,deps,options);
+  const before=posts.length;
+  if(verify&&retry)await retry({managementToken:'fresh-proof'});
+  return {before,posts,outcomes,prompted:!!retry};
+ };
+ const grantA={token:'b'.repeat(64),expiresAt:later};
+ let sent=await send(confirmFor(conversationA),[Response.json({id:'job-first',scriptGrant:grantA})],true);
+ check([sent.before,sent.posts.length,sent.posts[0].managementToken,sent.posts[0].conversationId,sent.outcomes],[0,1,'fresh-proof',conversationA,[{ok:true,id:'job-first',scriptGrant:grantA}]],'the first script: MFA first, one send with the proof and the conversation; the ok outcome carries the grant');
+ check(store.get(conversationA,operatorServer.id,Date.now()),grantA,'the conversation keeps the grant');
+ sent=await send(confirmFor(conversationA),[Response.json({id:'job-second'})],false);
+ check([sent.prompted,sent.posts.length,sent.posts[0].scriptGrant,sent.posts[0].conversationId,'managementToken' in sent.posts[0],sent.outcomes],[false,1,grantA.token,conversationA,false,[{ok:true,id:'job-second'}]],'the second script goes out at once with the grant, without the MFA dialog');
+ check(store.get(conversationA,operatorServer.id,Date.now()),grantA,'an answer without a new grant keeps the held one');
+ // Other conversations, another device and an expired grant: no grant.
+ check([confirmFor(conversationB).payload.scriptGrant,confirmFor(conversationB).stepUpFirst],[undefined,true],'another conversation (New conversation, an earlier one) never uses the grant');
+ check(confirmFor(conversationA,{...operatorServer,id:'other-device'}).payload.scriptGrant,undefined,'another device never uses it');
+ check([confirmFor(conversationA,operatorServer,later+1).payload.scriptGrant,confirmFor(conversationA,operatorServer,later+1).stepUpFirst],[undefined,true],'a grant after expiresAt counts as absent');
+ store.keep(conversationA,operatorServer.id,grantA);
+ // The server refuses the grant: dropped, the MFA dialog opens, the resend carries the new proof and no grant; its answer keeps the new grant.
+ const grantB={token:'c'.repeat(64),expiresAt:later};
+ const refusal=()=>Response.json({error:'MFA',code:'MFA_STEP_UP_REQUIRED',messageKey:'apiError.mfa.stepUpRequired'},{status:403});
+ sent=await send(confirmFor(conversationA),[refusal(),Response.json({id:'job-retry',scriptGrant:grantB})],true);
+ check([sent.prompted,sent.posts.length,sent.posts[1].managementToken,'scriptGrant' in sent.posts[1],sent.posts[1].conversationId,sent.outcomes],[true,2,'fresh-proof',false,conversationA,[{ok:true,id:'job-retry',scriptGrant:grantB}]],'a refused grant opens the MFA dialog and resends once with the new proof, without the grant');
+ check(store.get(conversationA,operatorServer.id,Date.now()),grantB,'the resend answer keeps the new grant');
+ sent=await send(confirmFor(conversationA),[refusal()],false);
+ check([sent.prompted,sent.posts.length,sent.outcomes,store.get(conversationA,operatorServer.id,Date.now())],[true,1,[],undefined],'a cancelled MFA dialog sends nothing more and leaves the card; the refused grant is gone');
+ check(confirmFor(conversationA).stepUpFirst,true,'the next script of the conversation asks for MFA again');
+ // Memory only: nothing reaches the tab storage, and the module touches no storage.
+ ok(![...fakeStorage.values()].some(value=>value.includes('scriptGrant')||value.includes(grantA.token)||value.includes(grantB.token)),'no grant in sessionStorage');
+ const grantSource=readFileSync('ui/devices/assistant/assistant-script-grants.ts','utf8').split(/\r?\n/).filter(line=>!/^\s*(?:\/\/|\/?\*)/.test(line)).join(' '),conversationSource=readFileSync('ui/devices/assistant/assistant-conversations.ts','utf8');
+ ok(!/sessionStorage|localStorage/.test(grantSource)&&!/scriptGrant/.test(conversationSource),'the grant store uses no storage, and the stored conversations know no grant');
+ if(previousStorage===undefined)delete globalThis.sessionStorage;else globalThis.sessionStorage=previousStorage;
+ // Sample devices send nothing.
+ const demoPosts=[];await runConsoleAction(confirmed.payload,{demo:true,canOffboard:()=>false,post:async body=>{demoPosts.push(body);},openStepUp:noop,toast:{success:noop,error:noop},onRemoved:noop,refresh:noop,setSaving:noop,action:async()=>{}},confirmationOptions(confirmed));
+ check(demoPosts,[],'a sample device sends nothing');
+}
 
 // After the run: the status row, the final pill, the result and the long wait.
 const run=(status,extra={})=>cards(withProposals([restart],{'p-restart':{status,jobId:'job-1',...extra}}))[0];

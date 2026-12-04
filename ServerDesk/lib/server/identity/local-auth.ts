@@ -250,7 +250,7 @@ export async function login(request:Request,p:Record<string,unknown>){
 // Every statement stays inside the same transaction as the guarded account change.
 export function revocationStatements(user:Pick<LocalUser,'id'|'auth_principal'>,guard:SqlGuard=sql`TRUE`):Step[]{return [
  sql`DELETE FROM local_auth_sessions WHERE user_id=${user.id} AND (${guard})`,
- ...['mfa_authenticator_challenges','mfa_management_proofs','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges','mfa_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal=${user.auth_principal} AND (${guard})`),
+ ...['mfa_authenticator_challenges','mfa_management_proofs','assistant_script_grants','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges','mfa_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal=${user.auth_principal} AND (${guard})`),
  sql`UPDATE terminal_sessions SET state='closed',error='serverMessage.account.changed' WHERE principal=${user.auth_principal} AND state IN ('opening','open') AND (${guard})`,
  sql`UPDATE rdp_sessions SET state='closed',key_envelope=NULL,error='serverMessage.account.changed' WHERE principal=${user.auth_principal} AND state IN ('opening','open') AND (${guard})`,
  ...['rdp_frames','rdp_receipts'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE session_id IN(SELECT id FROM rdp_sessions WHERE principal=${user.auth_principal}) AND (${guard})`),
@@ -268,7 +268,7 @@ export function revocationStatementsFor(users:Sql,guard:SqlGuard=sql`TRUE`):Step
  const column=(name:'id'|'auth_principal')=>sql`IN (SELECT ${sql.ident(name)} FROM (${users}) revoked_user)`;
  return [
   sql`DELETE FROM local_auth_sessions WHERE user_id ${column('id')} AND (${guard})`,
-  ...['mfa_authenticator_challenges','mfa_management_proofs','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges','mfa_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal ${column('auth_principal')} AND (${guard})`),
+  ...['mfa_authenticator_challenges','mfa_management_proofs','assistant_script_grants','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges','mfa_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal ${column('auth_principal')} AND (${guard})`),
   sql`UPDATE terminal_sessions SET state='closed',error='serverMessage.account.changed' WHERE principal ${column('auth_principal')} AND state IN ('opening','open') AND (${guard})`,
   sql`UPDATE rdp_sessions SET state='closed',key_envelope=NULL,error='serverMessage.account.changed' WHERE principal ${column('auth_principal')} AND state IN ('opening','open') AND (${guard})`,
   ...['rdp_frames','rdp_receipts'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE session_id IN(SELECT id FROM rdp_sessions WHERE principal ${column('auth_principal')}) AND (${guard})`),

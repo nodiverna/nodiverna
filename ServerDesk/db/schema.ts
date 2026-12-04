@@ -1229,6 +1229,22 @@ export const mfaManagementProofs=pgTable('mfa_management_proofs',{
  index('idx_mfa_management_proofs_expiry').on(t.expires_at),
  index('idx_mfa_management_proofs_principal').on(t.principal)
 ]);
+// The conversation grant of the device assistant (lib/step-up.ts, rule 5): the
+// SHA-256 of the token only, bound to the principal, the MFA login session, the
+// device and the browser's conversation id. One grant per conversation.
+export const assistantScriptGrants=pgTable('assistant_script_grants',{
+ token_hash:text('token_hash').primaryKey().notNull(),
+ principal:text('principal').notNull(),
+ session_hash:text('session_hash').notNull(),
+ server_id:text('server_id').notNull(),
+ conversation_id:text('conversation_id').notNull(),
+ created_at:bigint('created_at',{mode:'number'}).notNull(),
+ expires_at:bigint('expires_at',{mode:'number'}).notNull()
+},t=>[
+ index('idx_assistant_script_grants_expiry').on(t.expires_at),
+ index('idx_assistant_script_grants_principal').on(t.principal),
+ uniqueIndex('idx_assistant_script_grants_conversation').on(t.principal,t.session_hash,t.server_id,t.conversation_id)
+]);
 export const mfaProofs=pgTable('mfa_proofs',{
  token_hash:text('token_hash').primaryKey().notNull(),
  principal:text('principal').notNull(),
