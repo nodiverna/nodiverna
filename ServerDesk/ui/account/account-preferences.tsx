@@ -1,8 +1,10 @@
 'use client';
 // The card "Preferences" of My account: appearance, color scheme, density, language and start page in one
 // place. Each Select applies its change at once through the same functions as the account menu and
-// the command palette (applyTheme, selectScheme, applyDensity, the locale setter, saveStartPage); there is no Save.
-// Only the start page confirms with a toast, because its effect shows on the next start.
+// the command palette (selectTheme, selectScheme, applyDensity, the locale setter, saveStartPage); there is no Save.
+// Only the start page confirms with a toast, because its effect shows on the next start. Appearance and color scheme
+// follow the account to every browser (ui/shell/appearance-account.ts), which the hint under Appearance says; density,
+// language and start page stay in this browser.
 // The switch Console background is stored for the account on the server (PUT /api/account/preferences); it applies at
 // once, a rejection rolls back with toast.error (kit Switch), and it waits with its reason while the portal has none.
 import {SlidersHorizontal} from 'lucide-react';
@@ -38,12 +40,12 @@ export type PreferenceProps=PreferenceSetters&{
 
 /** The Preferences card. The setters default to the real ones; tests pass stubs. */
 export function PreferencesCard({setTheme,setScheme=selectScheme,setDensity,setLocale,setStartPage=saveStartPage,brandScheme=false,consoleBackground}:PreferenceProps={}){
- const t=useT(),[theme,applyTheme]=useTheme(),[density,applyDensity]=useDensity(),mode=useEffectiveMode(),choice=shownSchemeChoice(useSchemeChoice(),brandScheme),[locale,applyLocale]=useLocale(),startPage=useStartPage();
- const changeTheme=setTheme??applyTheme,changeDensity=setDensity??applyDensity,changeLocale=setLocale??applyLocale;
+ const t=useT(),[theme,selectTheme]=useTheme(),[density,applyDensity]=useDensity(),mode=useEffectiveMode(),choice=shownSchemeChoice(useSchemeChoice(),brandScheme),[locale,applyLocale]=useLocale(),startPage=useStartPage();
+ const changeTheme=setTheme??selectTheme,changeDensity=setDensity??applyDensity,changeLocale=setLocale??applyLocale;
  const schemes=schemesFor(mode,{brand:brandScheme});
  return <Card title={t('account.preferences.title')} icon={SlidersHorizontal} iconTone="accent" className="sdx-account-preferences">
   <div className="sdx-form-grid sdx-account-preferences-grid">
-   <Field label={t(themeHeading)}>
+   <Field label={t(themeHeading)} hint={t('account.preferences.appearanceHint')}>
     <Select id="account-pref-theme" value={theme} onChange={event=>changeTheme(parseTheme(event.target.value))}>
      {themeOptions.map(option=><option key={option.theme} value={option.theme}>{t(option.label)}</option>)}
     </Select>

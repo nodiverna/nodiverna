@@ -173,7 +173,7 @@ export function consoleHarness({viewer,hash='#devices',base={},data:initialData=
   // The job drawer (ui/shell/job-detail.tsx) stays a boundary: a test reads its props (job, open, onNavigate).
   'ui/shell/job-detail':asDefault('JobDetailDrawer'),
   'ui/shell/use-console-data':{useConsoleData:()=>({data:state.data,error:'',loading:false,checkedAt:0,refresh:(...args)=>{refreshes.push(args);return Promise.resolve();}}),useDeviceHistory:()=>({samples:[],loading:false})},
-  'ui/shell/theme':{applyTheme(){},currentTheme:()=>'system',themePaletteItems:()=>[]},'ui/shell/density':{applyDensity(){},currentDensity:()=>'comfortable',densityPaletteItems:()=>[]},'ui/shell/start-page':{readStartPage:()=>startPage,startPagePaletteItems:()=>[]},'ui/shell/color-scheme':{effectiveMode:()=>'light',schemePaletteItems:()=>[]},
+  'ui/shell/theme':{applyTheme(){},selectTheme(){},currentTheme:()=>'system',themePaletteItems:()=>[]},'ui/shell/appearance-account':{accountAppearance:()=>({connect:()=>()=>{},load(){}})},'ui/shell/density':{applyDensity(){},currentDensity:()=>'comfortable',densityPaletteItems:()=>[]},'ui/shell/start-page':{readStartPage:()=>startPage,startPagePaletteItems:()=>[]},'ui/shell/color-scheme':{effectiveMode:()=>'light',schemePaletteItems:()=>[]},
   // The console background (ui/shell/console-backdrop.tsx) stays a boundary: a test reads its background prop.
   'ui/shell/console-backdrop':{ConsoleBackdrop:'ConsoleBackdrop',consoleBackdrop:(branding,on,allowed=true)=>on&&allowed?branding?.consoleBackground??null:null,consoleBackdropStyle:()=>undefined,useBackdropAllowed:()=>true,saveConsoleBackground:async next=>next},
   ...real,

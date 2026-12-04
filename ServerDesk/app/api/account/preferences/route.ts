@@ -2,9 +2,10 @@ import {body,failure,HttpError,requireViewer,sameOrigin} from '@/lib/server/cont
 import {preferencesInput,saveAccountPreferences} from '@/lib/server/account-preferences';
 
 // The personal display preferences of the signed-in account
-// (lib/server/account-preferences.ts): {consoleBackground}. GET /api/console
-// carries them as `preferences`; PUT changes only the viewer's own row. No
-// audit row and no MFA step-up (a personal display preference).
+// (lib/server/account-preferences.ts): {consoleBackground, theme, scheme}.
+// GET /api/console carries them as `preferences`; PUT takes any of them and
+// changes only those fields of the viewer's own row. No audit row and no MFA
+// step-up (a personal display preference).
 export async function PUT(request:Request){try{
  sameOrigin(request);const viewer=await requireViewer();
  const input=await body(request,1024).catch(()=>{throw new HttpError('apiError.request.invalid');});

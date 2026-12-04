@@ -362,8 +362,15 @@
     {
       "idx": 51,
       "version": "7",
-      "when": 1796391828459,
-      "tag": "0051_assistant_script_grants",
+      "when": 1796391434645,
+      "tag": "0051_appearance_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796394965253,
+      "tag": "0052_assistant_script_grants",
       "breakpoints": true
     }
   ]

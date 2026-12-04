@@ -199,7 +199,7 @@ The text on the accent is white when white has 4.5:1, else dark. The card **Colo
 
 The last line of the card tells you which colors are in use: the default colors (Aurora) or your colors. **Reset to default colors…** removes the applied scheme after a confirmation.
 
-**Default for accounts.** An account without its own choice of a color scheme sees **Brand colors**. An account that selected a scheme keeps it. Without an applied scheme, **Brand colors** looks the same as Aurora, so the lists show only Aurora. With an applied scheme, the lists show **Brand colors (default)** first and then **Aurora**.
+**Default for accounts.** An account without its own choice of a color scheme sees **Brand colors**. An account that selected a scheme keeps it. The portal stores that choice for the account, so it applies in each browser where the account signs in (refer to [Appearance and color scheme](device-workspace.md#appearance-and-color-scheme)). Without an applied scheme, **Brand colors** looks the same as Aurora, so the lists show only Aurora. With an applied scheme, the lists show **Brand colors (default)** first and then **Aurora**.
 
 **Stylesheet.** Each page links the stylesheet `/api/branding/scheme` in its head. The stylesheet has only `--brand-<mode>-<name>` values in the format `#rrggbb`. The scheme blocks of `app/globals.css` read these values and use the Aurora values when they are missing. Thus the sign-in page and the console show the brand colors at the first paint, without a script. After **Apply colors** or **Reset to default colors…**, the Branding page loads the stylesheet again, so the open page changes at once.
 
@@ -215,9 +215,9 @@ The last line of the card tells you which colors are in use: the default colors 
 | `GET /api/branding/manage` | Global Owners | The portal slots, `multipleCustomers`, the customers with their logos, `backgrounds` (`{signin, console}`, each `{choice, upload}`) and `scheme` (`{primary, secondary}` or `null`). `console` also has `measured` (`true` when the upload has a measurement, `false` without an upload) and `scrim` (the scrims of the choice, or `null` for **None**) |
 | `POST /api/branding/manage` | Global Owners, same origin | One action as JSON. Refer to the table below. The answer is the state of `GET /api/branding/manage` |
 | `PUT` and `DELETE` on the portal and the customer image routes | Global Owners, same origin | The state of `GET /api/branding/manage` |
-| `PUT /api/account/preferences` | Each account, for itself, same origin | `{consoleBackground}`. The body is `{consoleBackground: true or false}` |
+| `PUT /api/account/preferences` | Each account, for itself, same origin | `{consoleBackground, theme, scheme}`. The body has one or more of `consoleBackground` (`true` or `false`), `theme` (`light`, `dark` or `system`) and `scheme` (`{light, dark}`, each the id of a scheme for that mode). Only these fields of the account change. A different body gets 400 and changes nothing |
 
-`GET /api/console` has `branding.consoleBackground`, `branding.scheme` and `preferences` (`{consoleBackground}` of the account, `true` without a stored value). `consoleBackground` is `null` or the view of `signinBackground` with two more fields. `scrim` has the six percentages (`{light:{bars, navigator, workspace}, dark:{…}}`). `measured` is `false` when the scrims are the fallback.
+`GET /api/console` has `branding.consoleBackground`, `branding.scheme` and `preferences` of the account: `consoleBackground` (`true` without a stored value), `theme` and `scheme` (`null` without a stored choice). `consoleBackground` is `null` or the view of `signinBackground` with two more fields. `scrim` has the six percentages (`{light:{bars, navigator, workspace}, dark:{…}}`). `measured` is `false` when the scrims are the fallback.
 
 | Action of `POST /api/branding/manage` | Effect |
 |---|---|
@@ -308,6 +308,8 @@ Migration `0043_branding_backgrounds.sql` adds the slots `signin` and `console` 
 |---|---|
 | `user_id` | The account (foreign key to `local_users`). When the account is deleted, the row is deleted |
 | `console_background` | `true` (the default) when the console shows the portal background for the account |
+| `theme` | `light`, `dark`, `system`, or `NULL` when the account has no stored appearance |
+| `scheme_light`, `scheme_dark` | The color scheme of the account for each mode, or both `NULL`. The portal checks the ids. An id that the portal does not know shows as **Brand colors** |
 | `updated_at` | The time of the last change |
 
 ## Where the code is
@@ -317,7 +319,7 @@ Migration `0043_branding_backgrounds.sql` adds the slots `signin` and `console` 
 - `lib/server/branding.ts`: the storage, the views, the writes, the brand stylesheet and the email logo URL.
 - `lib/brand-scheme.ts`: the derivation and the contrast check of the brand scheme, and the stylesheet text.
 - `lib/backdrop.ts`: the filters of the console background, the measurement, the secondary tone and the scrims. `scripts/measure-backgrounds.mjs`: the measurement of the bundled backgrounds.
-- `lib/server/account-preferences.ts` and `app/api/account/preferences/route.ts`: the console background switch of an account.
+- `lib/server/account-preferences.ts` and `app/api/account/preferences/route.ts`: the console background switch, the appearance and the color scheme of an account. `ui/shell/appearance-account.ts`: the console part that stores the appearance and the color scheme for the account and applies them.
 - `app/api/branding/`: the routes.
 - `ui/settings/branding-page.tsx` and `ui/settings/branding-model.ts`: the page and the card **Logo and icon**. `ui/settings/branding-preview.tsx`: the card **Preview**. `ui/settings/branding-state-tag.tsx`: the state tag.
 - `ui/settings/brand-scheme-card.tsx` and `ui/settings/brand-colors-model.ts`: the card **Colors**. `ui/settings/branding-backgrounds.tsx`: the cards **Sign-in page** and **Console**.

@@ -1,6 +1,6 @@
 {
-  "id": "931f3cbc-92b5-44a8-ad8e-e784d3ee46da",
-  "prevId": "faf0d572-69ff-4a49-8508-922b8da22bbf",
+  "id": "7a45d1f3-1a54-4b8e-a7cf-fba94d407755",
+  "prevId": "8dac8025-8c35-49e0-80d7-2b96b903612c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -114,6 +114,24 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "theme": {
+          "name": "theme",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scheme_light": {
+          "name": "scheme_light",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scheme_dark": {
+          "name": "scheme_dark",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -135,7 +153,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "account_preferences_theme": {
+          "name": "account_preferences_theme",
+          "value": "theme IN ('light','dark','system')"
+        },
+        "account_preferences_scheme_pair": {
+          "name": "account_preferences_scheme_pair",
+          "value": "(scheme_light IS NULL) = (scheme_dark IS NULL)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.agent_channels": {

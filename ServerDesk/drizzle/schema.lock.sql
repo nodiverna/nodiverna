@@ -14,7 +14,12 @@ CREATE TABLE "account_preferences" (
  "console_background" boolean DEFAULT true NOT NULL,
  "updated_at" bigint NOT NULL,
  "dashboard_layout" text,
+ "theme" text,
+ "scheme_light" text,
+ "scheme_dark" text,
  CONSTRAINT "account_preferences_pkey" PRIMARY KEY (user_id),
+ CONSTRAINT "account_preferences_scheme_pair" CHECK (((scheme_light IS NULL) = (scheme_dark IS NULL))),
+ CONSTRAINT "account_preferences_theme" CHECK ((theme = ANY (ARRAY['light'::text, 'dark'::text, 'system'::text]))),
  CONSTRAINT "account_preferences_user_id_local_users_id_fk" FOREIGN KEY (user_id) REFERENCES local_users(id) ON DELETE CASCADE
 );
 

@@ -83,7 +83,8 @@ import {JobDock,JobSheet} from '@/ui/shell/jobs';
 import JobDetailDrawer from '@/ui/shell/job-detail';
 import {useNarrowLayout,useOverlayLayout} from '@/ui/base/narrow-layout';
 import {useConsoleData,useDeviceHistory} from '@/ui/shell/use-console-data';
-import {applyTheme,currentTheme,themePaletteItems} from '@/ui/shell/theme';
+import {currentTheme,selectTheme,themePaletteItems} from '@/ui/shell/theme';
+import {accountAppearance} from '@/ui/shell/appearance-account';
 import {applyDensity,currentDensity,densityPaletteItems} from '@/ui/shell/density';
 import {pinToggle} from '@/ui/shell/pin-toggle';
 import {deviceType,deviceTypeIcons} from '@/ui/devices/device/device-type-model';
@@ -135,6 +136,12 @@ export default function RedesignConsole({viewer:initialViewer}:{viewer:Viewer}){
  const backdropScrimKey=backdrop?JSON.stringify(backdrop.scrim):'';
  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the serialized scrims, so a refresh with equal values keeps the style
  const backdropStyle=useMemo(()=>consoleBackdropStyle(backdrop),[backdropScrimKey]);
+ // The account's appearance and color scheme (ui/shell/appearance-account.ts): the person's choices are stored for the
+ // account while the console is mounted, and each console load applies a value chosen in another browser.
+ const [appearance]=useState(()=>accountAppearance());
+ useEffect(()=>appearance.connect(),[appearance]);
+ const loadedAccount=data?.viewer.id,loadedAppearance=data?.preferences;
+ useEffect(()=>{if(loadedAccount&&loadedAppearance)appearance.load(loadedAccount,{theme:loadedAppearance.theme??null,scheme:loadedAppearance.scheme??null});},[appearance,loadedAccount,loadedAppearance]);
  const changeConsoleBackground=async(next:boolean)=>{
   setBackdropPreference(next);
   try{setBackdropPreference(await saveConsoleBackground(next));void refresh(true);}
@@ -654,7 +661,7 @@ export default function RedesignConsole({viewer:initialViewer}:{viewer:Viewer}){
    {id:'action-refresh',group:t('palette.group.actions'),label:t('palette.action.refresh'),Icon:RefreshCw,run:()=>reload()},
    {id:'action-demo',group:t('palette.group.actions'),label:t(demo?'palette.action.hideDemo':'palette.action.showDemo'),keywords:'demo',Icon:FlaskConical,run:()=>startDemo(!demo)},
    {id:'action-help',group:t('palette.group.actions'),label:t('palette.action.help'),keywords:'shortcuts dokumentation',Icon:CircleHelp,run:()=>toggleHelp(true)},
-   ...themePaletteItems(applyTheme,locale),...schemePaletteItems(effectiveMode(currentTheme()),locale,undefined,data?.branding?.scheme!=null),
+   ...themePaletteItems(selectTheme,locale),...schemePaletteItems(effectiveMode(currentTheme()),locale,undefined,data?.branding?.scheme!=null),
    ...languagePaletteItems(locale,setLocale),...startPagePaletteItems(locale,()=>toast.success(t('startPage.saved'))),
    // The density of this browser (ui/shell/density.tsx): one action for the other density.
    ...densityPaletteItems(currentDensity(),applyDensity,locale),
