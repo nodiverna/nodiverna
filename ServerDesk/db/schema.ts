@@ -377,9 +377,16 @@ export const accountPreferences=pgTable('account_preferences',{
  console_background:boolean('console_background').notNull().default(true),
  // The account's own Dashboard layout as JSON (lib/dashboard-layout.ts); NULL: the account follows the default layout.
  dashboard_layout:text('dashboard_layout'),
- updated_at:bigint('updated_at',{mode:'number'}).notNull()
+ updated_at:bigint('updated_at',{mode:'number'}).notNull(),
+ // The account's appearance and color scheme (lib/theme.ts, lib/color-schemes.ts); NULL: no stored choice, the browser
+ // cookie applies. The scheme ids are checked by the application, so a new scheme needs no migration.
+ theme:text('theme'),
+ scheme_light:text('scheme_light'),
+ scheme_dark:text('scheme_dark')
 },t=>[
- foreignKey({columns:[t.user_id],foreignColumns:[localUsers.id]}).onDelete('cascade')
+ foreignKey({columns:[t.user_id],foreignColumns:[localUsers.id]}).onDelete('cascade'),
+ check('account_preferences_theme',sql`theme IN ('light','dark','system')`),
+ check('account_preferences_scheme_pair',sql`(scheme_light IS NULL) = (scheme_dark IS NULL)`)
 ]);
 // The Owner's default Dashboard layout for accounts without their own (lib/server/dashboard-data.ts), one row at most.
 // No row: the built-in layout.

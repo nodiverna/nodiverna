@@ -112,7 +112,7 @@ assert.deepEqual(items.map(item=>[item.group,item.label,item.keywords]),[['Aktio
 assert.equal(new Set(items.map(item=>item.id)).size,3);
 for(const item of items)item.run();
 assert.deepEqual(picked,['light','dark','system']);
-assert.match(read('ui/shell/console.tsx'),/\.\.\.themePaletteItems\(applyTheme,locale\)/,'the console palette lists the theme actions in the current language');
+assert.match(read('ui/shell/console.tsx'),/\.\.\.themePaletteItems\(selectTheme,locale\)/,'the console palette lists the theme actions in the current language, as the own choice that is stored for the account');
 assert.doesNotMatch(read('ui/shell/console-shortcuts.ts'),/theme|darstellung/i,'no new shortcut');
 
 // Third tip in "Mein Konto".

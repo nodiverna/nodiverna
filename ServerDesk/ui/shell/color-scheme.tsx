@@ -8,6 +8,9 @@
 // The brand colors (lib/color-schemes.ts "brand") are the default of an account without its own choice. While the
 // portal has no brand scheme they look exactly like Aurora, so the lists leave "brand" out and show it as Aurora
 // (shownSchemeChoice); with one, "Brand colors (default)" leads the list and Aurora drops its "(default)".
+// Two setters, like the theme (./theme): selectScheme is the person's own choice (card, palette) and tells the listeners
+// of onSchemeSelected, which store it for the account (ui/shell/appearance-account.ts); applySchemeChoice only shows a
+// choice and writes the cookie, so the console uses it for the choice stored for the account and sends nothing back.
 import {useSyncExternalStore} from 'react';
 import {Palette} from 'lucide-react';
 import {chooseScheme,defaultScheme,formatSchemeChoice,parseSchemeChoice,schemeCookie,schemesFor,type ColorScheme,type SchemeChoice,type SchemeId,type SchemeMode} from '@/lib/color-schemes';
@@ -43,9 +46,19 @@ export function applySchemeChoice(choice:SchemeChoice,target:SchemeTarget=browse
  for(const listener of listeners)listener();
 }
 
-/** Picks a scheme for a mode (and for the other mode if it is offered there), see chooseScheme. */
+const selected=new Set<(choice:SchemeChoice)=>void>();
+
+/** Calls listener with the full choice each time the person picks a scheme that changes the choice shown. Returns the unsubscribe function. */
+export function onSchemeSelected(listener:(choice:SchemeChoice)=>void):()=>void{
+ selected.add(listener);
+ return ()=>{selected.delete(listener);};
+}
+
+/** The person's own choice of a scheme for a mode (and for the other mode if it is offered there), see chooseScheme. A changed choice goes to onSchemeSelected. */
 export function selectScheme(id:SchemeId,mode:SchemeMode,target:SchemeTarget=browser()){
- applySchemeChoice(chooseScheme(currentSchemeChoice(target),id,mode),target);
+ const before=currentSchemeChoice(target),next=chooseScheme(before,id,mode);
+ applySchemeChoice(next,target);
+ if(next.light!==before.light||next.dark!==before.dark)for(const listener of selected)listener(next);
 }
 
 /** The mode the page shows: the theme, or for "system" the OS setting. */

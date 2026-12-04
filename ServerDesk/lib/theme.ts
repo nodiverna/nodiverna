@@ -1,8 +1,10 @@
-// Console appearance. The choice lives in a plain browser cookie, not
-// in the database: the server reads it in app/layout.tsx and renders
-// <html data-theme>, so the first paint already has the right colors without an
-// inline script (the CSP forbids one). The cookie is not HttpOnly because the
-// switch in ui/shell/theme.tsx writes it in the browser, and sign-out keeps it.
+// Console appearance. The choice is stored for the account (account_preferences.theme,
+// lib/server/account-preferences.ts), so it follows the account to every browser, and each browser
+// keeps a copy in a plain cookie for the first paint: the server reads the cookie in app/layout.tsx and renders
+// <html data-theme>, so the first paint already has the right colors without an inline script (the CSP forbids
+// one) and without a session lookup. The console applies the account's value once its data has loaded
+// (ui/shell/appearance-account.ts). The cookie is not HttpOnly because the switch in ui/shell/theme.tsx writes it in
+// the browser, and sign-out keeps it.
 export const themes = ['light', 'dark', 'system'] as const;
 export type Theme = (typeof themes)[number];
 export const themeCookieName = 'serverdesk-theme';
