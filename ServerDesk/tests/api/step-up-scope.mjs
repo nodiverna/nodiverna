@@ -69,7 +69,7 @@ try{
   check([...stepUp.assistantSettingsStepUpActions],['set-organization-key','set-customer-key'],'AI assistant actions that need step-up');
   check(['set-organization-key','remove-organization-key','set-customer-key','remove-customer-key','test-organization-key','test-customer-key','set-personal-key','remove-personal-key','test-personal-key',undefined].map(stepUp.assistantSettingsActionNeedsStepUp),[true,false,true,false,false,false,false,false,false,false],'removal, tests and personal keys need no step-up');
   check(/assistantSettingsActionNeedsStepUp\(/.test(readFileSync('ui/settings/assistant-settings-panel.tsx','utf8')),true,'the AI assistant page reads lib/step-up.ts');
-  check(table.includes('| `/api/assistant` `run` with a PowerShell command | Yes |'),true,'the table names the assistant scripts');
+  check(table.includes('| `/api/assistant` `run` with a PowerShell command | Once per conversation |'),true,'the table names the assistant scripts: MFA once per conversation (lib/step-up.ts, rule 5)');
   check(table.includes('| `/api/terminal` `open` | Yes (to resume your own live shell: no) | Remote SYSTEM shell |'),true,'the table names the SYSTEM terminal');
   // Rule 5: a PowerShell script from the AI assistant is unrestricted execution, like the terminal; portal actions, questions and follow-ups are routine.
   check([...stepUp.assistantStepUpCommands],['powershell'],'AI assistant commands that need step-up');

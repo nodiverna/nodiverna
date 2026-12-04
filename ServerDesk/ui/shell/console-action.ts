@@ -21,7 +21,7 @@ const scriptGrantOf=(value:unknown):AssistantScriptGrant|undefined=>{
 };
 /**
  * endpoint: the route (default /api/console); plugin: the plugin of a change (the AD sign-in); stepUpFirst: the
- * step-up dialog opens before the first send; stepUpRefused: a refusal that opens the MFA prompt hands it the payload
+ * step-up dialog opens before the first send; stepUpRefused: a refusal that opens the step-up dialog hands it the payload
  * and resends what it returns once with the new token (an assistant script without its refused conversation grant);
  * success: the toast text.
  */
