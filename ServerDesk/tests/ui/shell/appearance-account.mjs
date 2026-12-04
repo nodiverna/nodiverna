@@ -40,12 +40,12 @@ const check=(actual,expected,label)=>{assert.deepEqual(actual,expected,label);ch
 
 check([hasCookie('a=1; serverdesk-theme=dark','serverdesk-theme'),hasCookie('serverdesk-theme-x=1','serverdesk-theme'),hasCookie('','serverdesk-scheme')],[true,false,false],'hasCookie finds a cookie by its exact name');
 
-// AC-6 and AC-11: without a connected console (sign-in page) a choice only shows and writes the cookie.
+// Without a connected console (sign-in page) a choice only shows and writes the cookie.
 fresh();show('light','brand','brand');
 theme.selectTheme('dark');scheme.selectScheme('ember','light');await settle();
 check([shown(),puts()],[['dark','ember','brand'],[]],'no console, no PUT');
 
-// AC-6: the setters the account menu, the palette and the Preferences card use; one PUT per real change.
+// The setters the account menu, the palette and the Preferences card use; one PUT per real change.
 fresh();show('light','brand','brand');
 const link=accountAppearance(),stop=link.connect();
 link.load('anna',{theme:'light',scheme:{light:'brand',dark:'brand'}});
@@ -79,7 +79,7 @@ stop();
 theme.selectTheme('dark');await settle();
 check(puts(),[],'a disconnected console sends nothing');
 
-// AC-7: the first load applies the stored values through the setters, writes the cookies and sends nothing.
+// The first load applies the stored values through the setters, writes the cookies and sends nothing.
 fresh();show('light','brand','brand');
 const second=accountAppearance(),stopSecond=second.connect();
 second.load('anna',{theme:'dark',scheme:{light:'aurora',dark:'inkberry'}});await settle();
@@ -87,7 +87,7 @@ check(shown(),['dark','aurora','inkberry'],'the stored values show');
 check(written,[themeCookie('dark',true),schemeCookie({light:'aurora',dark:'inkberry'},true)],'and are written to the cookies for the next first paint');
 check(puts(),[],'applying a stored value sends no PUT');
 
-// AC-8: an unchanged stored value never overwrites a newer local choice; a changed one (another browser) applies.
+// An unchanged stored value never overwrites a newer local choice; a changed one (another browser) applies.
 written.length=0;
 second.load('anna',{theme:'dark',scheme:{light:'aurora',dark:'inkberry'}});
 check([shown(),written],[['dark','aurora','inkberry'],[]],'an unchanged refresh changes nothing');
@@ -118,13 +118,13 @@ second.load('anna',{theme:'system',scheme:{light:'ember',dark:'prompt-blue'}});
 second.load('anna',{theme:'dark',scheme:{light:'ember',dark:'prompt-blue'}});
 check(shown()[0],'dark','after both echoes, another browser applies again');
 
-// AC-11: another account on the same browser starts over: its first load applies its own values.
+// Another account on the same browser starts over: its first load applies its own values.
 written.length=0;
 second.load('ben',{theme:'dark',scheme:{light:'brand',dark:'brand'}});
 check(shown(),['dark','brand','brand'],'another account gets its own stored scheme on its first load');
 stopSecond();
 
-// AC-9: adoption of the cookies for an account without stored values, once; without the cookies nothing is sent.
+// Adoption of the cookies for an account without stored values, once; without the cookies nothing is sent.
 fresh();show('dark','ember','prompt-blue');
 jar.set('serverdesk-theme','dark');jar.set('serverdesk-scheme','ember.prompt-blue');
 const third=accountAppearance(),stopThird=third.connect();
@@ -146,7 +146,7 @@ fourth.load('emil',{theme:null,scheme:null});await settle();
 check([puts(),written,shown()],[[],[],['system','brand','brand']],'without cookies nothing is sent and the defaults stay');
 stopFourth();
 
-// AC-10: a failed save keeps the new value and its cookie and toasts the key of the field. No rollback.
+// A failed save keeps the new value and its cookie and toasts the key of the field. No rollback.
 fresh();show('light','brand','brand');
 reply=()=>Response.json({code:'X',messageKey:'apiError.request.invalid'},{status:500});
 const fifth=accountAppearance();fifth.connect();
@@ -168,7 +168,7 @@ check([
  /\.\.\.themePaletteItems\(selectTheme,locale\)/.test(consoleSource),
  /\.\.\.schemePaletteItems\(effectiveMode\(currentTheme\(\)\),locale,undefined,/.test(consoleSource),
 ],[true,true,true,true,true],'the console wiring');
-// AC-12: density, language and start page never reach the server.
+// Density, language and start page never reach the server.
 for(const file of ['ui/shell/density.tsx','ui/base/locale.tsx','ui/shell/start-page.tsx'])check(/account\/preferences|onThemeSelected|onSchemeSelected/.test(readFileSync(file,'utf8')),false,`${file} stays per browser`);
 
 console.log(`PASS appearance account (${checks} checks): choices sent once, stored values applied without a PUT, refresh races, adoption, failures and the console wiring.`);
