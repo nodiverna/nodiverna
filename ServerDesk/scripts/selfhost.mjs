@@ -669,8 +669,8 @@ const hasPasskey = sql`EXISTS (SELECT 1 FROM passkey_credentials passkey WHERE p
  * with a TOTP secret) with a passkey becomes passkey-only: its anchor gets the
  * sentinel and authenticators_migrated = 1, its recovery codes and created_at
  * stay. An affected account without a passkey loses its mfa_accounts row and
- * enrolls again at the next sign-in. The MFA sessions, MFA grants and
- * proofs of every affected principal end. Accounts without a TOTP secret stay
+ * enrolls again at the next sign-in. The MFA sessions, MFA grants, proofs
+ * and assistant conversation grants of every affected principal end. Accounts without a TOTP secret stay
  * unchanged. The audit row and the result hold counters only.
  */
 export async function resetTotp(database, { confirm = false, directory = migrationDirectory } = {}) {
@@ -680,7 +680,7 @@ export async function resetTotp(database, { confirm = false, directory = migrati
   return database.transaction(async tx => {
     const { count } = await tx.one(sql`SELECT count(*) AS count FROM (${totpPrincipals}) affected`);
     // Sessions and proofs first, while the TOTP rows still name the principals.
-    for (const table of ['mfa_sessions', 'mfa_grants', 'mfa_proofs', 'mfa_management_proofs']) {
+    for (const table of ['mfa_sessions', 'mfa_grants', 'mfa_proofs', 'mfa_management_proofs', 'assistant_script_grants']) {
       await tx.exec(sql`DELETE FROM ${sql.ident(table)} WHERE principal IN (${totpPrincipals})`);
     }
     const removed = await tx.exec(sql`DELETE FROM mfa_accounts account WHERE account.principal IN (${totpPrincipals}) AND NOT ${hasPasskey}`);

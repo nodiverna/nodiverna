@@ -7252,6 +7252,8 @@ const en = {
   'assistant.confirm.command': 'Command',
   'assistant.confirm.text': 'The assistant proposed this command. It runs with your permissions, and the job shows in the history of the device.',
   'assistant.confirm.powershellText': 'The script runs as SYSTEM on the device. Run it only if you understand every line.',
+  'assistant.confirm.powershellMfaOnce': 'Next, you confirm MFA. Other scripts in this conversation then run without MFA for 1 hour.',
+  'assistant.confirm.powershellConfirmed': 'You confirmed MFA in this conversation, so this script runs without asking again.',
   'assistant.confirm.shutdownWarning': 'The device stays off until someone starts it. Nodiverna cannot start it again.',
   'nav.settings.assistant': 'AI assistant',
   'nav.settings.assistantHint': 'Add the API keys that the AI assistant uses to answer questions about devices.',

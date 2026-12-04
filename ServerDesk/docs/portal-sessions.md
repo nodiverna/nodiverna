@@ -181,7 +181,7 @@ The rule:
 | `/api/console` `remove-server`, `remove-servers` (with and without `uninstall`) | Yes | Removes or uninstalls agents |
 | `/api/console` `move-customer` | Yes | Changes which technicians see the devices ([customers.md](customers.md#move-devices-to-another-customer)) |
 | `/api/terminal` `open` | Yes (to resume your own live shell: no) | Remote SYSTEM shell |
-| `/api/assistant` `run` with a PowerShell command | Yes | Runs code |
+| `/api/assistant` `run` with a PowerShell command | Once per conversation | Runs code. The first script asks. Later scripts of the same assistant conversation, on the same device and in the same MFA login session, use the grant of the first script for a maximum of 1 hour ([ai-assistant.md](ai-assistant.md#run-a-command)) |
 | `/api/maintenance` `set` | Only when the audit retention or the job retention gets shorter | A shorter retention deletes audit evidence. Run time and time zone cannot delete data |
 | `/api/customers` `update` | Only when the customer audit retention gets shorter than the retention that applied before | Same as the maintenance settings. Name, contacts and maintenance window cannot delete data |
 | `/api/access` `delete-group` | Only when the group has a device or a devicegroup role assignment | An empty group gives no access |

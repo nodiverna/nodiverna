@@ -144,7 +144,8 @@ The portal checks each proposal when the model makes it. A refused proposal does
 2. Select **Run on device**. A read-only action starts at once.
 3. For a changing action or a script, read the confirmation and select **Run on device** again.
 4. If the portal asks for MFA, confirm the MFA prompt. The portal then sends the same command one more time.
-5. For a script, the MFA prompt opens before the portal sends the script. The script runs only with this fresh proof.
+5. For the first script of a conversation, the MFA prompt opens before the portal sends the script. The confirmation tells you this.
+6. For a later script of the same conversation, the confirmation tells you that you confirmed MFA. No MFA prompt opens.
 
 The second button of the card closes the card. The card then shows **Not run.**, and nothing goes to the portal.
 
@@ -154,9 +155,21 @@ The portal checks the command again as if you started it in the console. It uses
 |---|---|---|---|---|
 | Read-only action | The rights of the action, for example `diagnose` | Each mode | No | The capability of the action |
 | Changing action | The rights of the action, for example `manage` or `defender.control` | Management | Yes | The capability of the action |
-| PowerShell script | `terminal` | Management | Yes, with a fresh step-up proof for each script | 4.17.0, capability `assistant-powershell` |
+| PowerShell script | `terminal` | Management | Yes, once per conversation: a fresh step-up proof for the first script | 4.17.0, capability `assistant-powershell` |
 
-A PowerShell script runs as SYSTEM, the same as the terminal. For this reason, it needs the right `terminal`, a confirmation and a fresh step-up proof, as when you open the terminal. The proof is valid for one script only. Refer to [Portal sessions](portal-sessions.md). The agent keeps at most 32 KiB of output and 8 KiB of errors.
+A PowerShell script runs as SYSTEM, the same as the terminal. For this reason, it needs the right `terminal`, a confirmation and a step-up proof, as when you open the terminal. Refer to [Portal sessions](portal-sessions.md). The agent keeps at most 32 KiB of output and 8 KiB of errors.
+
+The first script of a conversation needs a fresh step-up proof. With this proof, the portal gives the conversation a grant. Later scripts of the same conversation use the grant in place of a new MFA prompt. The grant is valid only with these conditions:
+
+- The script is in the same conversation and on the same device.
+- You are in the same MFA login session.
+- The grant is not older than 1 hour. It does not get longer, and it ends with the MFA login session.
+
+Each script still needs its confirmation, the right `terminal`, Management mode and all other checks.
+
+A new conversation starts without a grant, so its first script asks for MFA again. The browser keeps each grant in memory only. After you reload the page, each conversation asks again. An earlier conversation that you open again in the same page keeps its grant.
+
+A sign-out, a new MFA login and each change of your sign-in factors end the grant. If the portal refuses the grant, the MFA prompt opens, and the portal sends the same script one more time with the new proof. The audit entry `assistant.run` of a script shows `"mfa":"step-up"` or `"mfa":"conversation"`.
 
 The portal keeps the script of a script job for 7 days, so that the job drawer can show it. Then the daily maintenance deletes the script from the job, because the script can contain a secret. The job drawer then shows a note in place of the script. The timeout and the output of the job stay until the job retention deletes the job. Refer to [Maintenance](self-hosting.md#maintenance).
 

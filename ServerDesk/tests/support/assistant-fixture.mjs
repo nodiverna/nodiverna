@@ -20,7 +20,7 @@ const day=86_400_000;
 
 export async function assistantFixture({secret='assistant-session-secret-for-tests-0000000001'}={}){
  const d=await sourceDatabase();
- const state={viewer:null,ring:createKeyring({SESSION_SECRET:secret}),clock:0,mfaMissing:false};
+ const state={viewer:null,ring:createKeyring({SESSION_SECRET:secret}),clock:0,mfaMissing:false,sessions:new Map()};
  const load=sourceLoader();
  const server={db:()=>d,now:()=>Date.now()+state.clock,config:key=>key==='SITE_ORIGIN'?'https://portal.example.test':'',random:()=>crypto.randomBytes(32).toString('hex'),hash:async value=>sha(value),HttpError,
   guid:x=>typeof x==='string'&&/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(x),body:async request=>request.json(),sameOrigin:()=>{},
@@ -28,7 +28,10 @@ export async function assistantFixture({secret='assistant-session-secret-for-tes
   failure:error=>{const answer=classifyFailure(error);return Response.json(answer.body,{status:answer.status,headers:{'Cache-Control':'no-store'}});}};
  const localAuth={primaryGuard:async(_request,actor)=>load('lib/server/identity/access.ts').viewerWriteGuard(actor)};
  // requireMfa answers like lib/server/identity/mfa.ts without a fresh MFA session while state.mfaMissing is set.
+ // The request's MFA session of an actor: sha(id+'mfa'), or the hash that state.sessions names for its id (a new sign-in).
+ const sessionOf=who=>state.sessions.get(who.id)??sha(who.id+'mfa');
  const mfa={requireLiveSessions:async()=>{},requireMfa:async()=>{if(state.mfaMissing)throw new HttpError('apiError.mfa.loginRequired');},isMfaEnabled:async()=>true,
+  mfaSessionHash:async(_request,who)=>sessionOf(who),
   mfaSessionFence:async(_request,who)=>sql`EXISTS (SELECT 1 FROM mfa_sessions WHERE token_hash=${sha(who.id+'mfa')} AND principal=${who.principal})`,
   encryptSecret:(value,context)=>encryptWithKeyring(state.ring,value,context),
   decryptSecret:async(value,context)=>{try{return await decryptWithKeyring(state.ring,value,context);}catch{throw new HttpError('apiError.mfa.secretUndecryptable');}},
@@ -36,7 +39,7 @@ export async function assistantFixture({secret='assistant-session-secret-for-tes
   readMfaManagementProof:async(_request,who,value)=>{
    const live=typeof value==='string'&&await d.one(sql`SELECT 1 AS live FROM mfa_management_proofs WHERE token_hash=${value} AND principal=${who.principal} AND expires_at>${Date.now()}`);
    if(!live)throw new HttpError('apiError.mfa.stepUpRequired');
-   return {tokenHash:value,key:who.principal,sessionHash:sha(who.id+'mfa'),guard:sql`TRUE`};
+   return {tokenHash:value,key:who.principal,sessionHash:sessionOf(who),guard:sql`TRUE`};
   }};
  const imports={'../context':server,'./context':server,'../../context':server,'@/lib/server/context':server,'../identity/mfa':mfa,'./mfa':mfa,'@/lib/server/identity/mfa':mfa,'./local-auth':localAuth,'@/lib/server/identity/local-auth':localAuth,'../../errors/http-error':httpErrorModule,'./errors/http-error':httpErrorModule,'../../../errors/http-error':httpErrorModule};
  const access=load('lib/server/identity/access.ts',imports);
@@ -52,7 +55,7 @@ export async function assistantFixture({secret='assistant-session-secret-for-tes
   await insertRow(d,'mfa_sessions',{token_hash:sha(value.id+'mfa'),principal:value.principal,created_at:time,last_activity:time,idle_expires_at:time+day,expires_at:time+day});
   return value;
  };
- const token=async who=>{const value=crypto.randomUUID();await insertRow(d,'mfa_management_proofs',{token_hash:value,principal:who.principal,session_hash:sha(who.id+'mfa'),expires_at:Date.now()+300_000});return value;};
+ const token=async who=>{const value=crypto.randomUUID();await insertRow(d,'mfa_management_proofs',{token_hash:value,principal:who.principal,session_hash:sessionOf(who),expires_at:Date.now()+300_000});return value;};
  const answer=async response=>({status:response.status,cache:response.headers.get('Cache-Control'),body:await response.json()});
  const settings={
   get:async as=>{state.viewer=as;return answer(await settingsRoute.GET());},

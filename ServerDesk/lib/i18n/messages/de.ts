@@ -7235,6 +7235,8 @@ const de: Messages = {
   'assistant.confirm.command': 'Befehl',
   'assistant.confirm.text': 'Der Assistent hat diesen Befehl vorgeschlagen. Er läuft mit deinen Berechtigungen, und der Auftrag erscheint im Verlauf des Geräts.',
   'assistant.confirm.powershellText': 'Das Skript läuft als SYSTEM auf dem Gerät. Führe es nur aus, wenn du jede Zeile verstehst.',
+  'assistant.confirm.powershellMfaOnce': 'Danach bestätigst du MFA. Weitere Skripte in diesem Gespräch laufen dann 1 Stunde lang ohne MFA.',
+  'assistant.confirm.powershellConfirmed': 'Du hast MFA in diesem Gespräch schon bestätigt. Dieses Skript läuft deshalb ohne neue MFA-Abfrage.',
   'assistant.confirm.shutdownWarning': 'Das Gerät bleibt aus, bis es jemand startet. Nodiverna kann es nicht wieder starten.',
   'nav.settings.assistant': 'KI-Assistent',
   'nav.settings.assistantHint': 'Hinterlege die API-Schlüssel, mit denen der KI-Assistent Fragen zu Geräten beantwortet.',

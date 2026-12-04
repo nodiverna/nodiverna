@@ -155,6 +155,8 @@ export async function registrationVerify(request:Request,v:Viewer,p:Record<strin
  const {results,audited}=await commitWithAudit([
   sql`INSERT INTO passkey_credentials (id,principal,public_key,counter,transports,name,device,device_type,backed_up,created_at,last_used_at) SELECT ${credential.id},${row.principal},${encode(credential.publicKey)},${credential.counter},${JSON.stringify(credential.transports??[])},${row.name},${row.device},${credentialDeviceType},${credentialBackedUp?1:0},${time},NULL WHERE EXISTS (SELECT 1 FROM passkey_challenges WHERE id = ${row.id} AND principal = ${row.principal} AND browser_hash = ${row.browser_hash} AND expires_at > ${time}) AND EXISTS (SELECT 1 FROM mfa_sessions WHERE token_hash = ${row.session_hash} AND principal = ${row.principal} AND idle_expires_at > ${time} AND expires_at > ${time}) AND EXISTS (SELECT 1 FROM mfa_accounts WHERE principal = ${row.principal}) AND (SELECT COUNT(*) FROM passkey_credentials WHERE principal = ${row.principal}) < ${maximumCredentials} AND (${fence})`,
   sql`DELETE FROM passkey_challenges WHERE id = ${row.id} AND principal = ${row.principal}`,
+  // A new passkey ends the assistant's conversation grants (lib/server/identity/script-grants.ts), only with this batch's credential.
+  sql`DELETE FROM assistant_script_grants WHERE principal = ${row.principal} AND EXISTS (SELECT 1 FROM passkey_credentials WHERE id = ${credential.id} AND principal = ${row.principal} AND created_at = ${time})`,
  ],{audit:{actor:v.label,action:'Passkey eingerichtet',target:v.label},guard:marker,at:1}).catch(async(e:unknown)=>{
   if(!duplicateCredential(e))throw e;
   await discardChallenge(row);
@@ -280,6 +282,8 @@ export async function deletePasskey(request:Request,v:Viewer,p:Record<string,unk
   // The credential is gone only if this batch (or an earlier delete) removed it.
   sql`DELETE FROM mfa_sessions WHERE principal = ${key} AND passkey_id = ${id} AND NOT EXISTS (SELECT 1 FROM passkey_credentials WHERE id = ${id} AND principal = ${key})`,
   sql`DELETE FROM mfa_management_proofs WHERE token_hash = ${auth.tokenHash} AND principal = ${auth.key} AND session_hash = ${auth.sessionHash}`,
+  // The assistant's conversation grants (lib/server/identity/script-grants.ts) end with the passkey, like its sessions.
+  sql`DELETE FROM assistant_script_grants WHERE principal = ${key} AND NOT EXISTS (SELECT 1 FROM passkey_credentials WHERE id = ${id} AND principal = ${key})`,
  ],{audit:{actor:v.label,action:'Passkey entfernt',target:v.label},guard,at:0});
  if(audited&&results[2]?.rowCount===1)return {ok:true};
  if(!results[4]?.rowCount)throw new HttpError('apiError.mfa.stepUpRequired');

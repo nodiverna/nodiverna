@@ -166,4 +166,12 @@ type ProposalBase={id:string;reason:string;target:string;readOnly:boolean;disrup
 /** A command the model proposed. It runs only when the user clicks Run on device; the server does not store it. */
 export type AssistantProposal=ProposalBase&({type:'action';kind:AssistantCommandKind;params:Record<string,unknown>}|{type:'powershell';kind:typeof assistantPowerShellKind;params:Record<string,never>;script:string;timeoutSeconds:number});
 /** Job states after which a job does not change any more. */
+/** The id of one assistant conversation in the browser: c- and a random UUID. A conversation grant (lib/step-up.ts, rule 5) is bound to it. */
+export const validAssistantConversationId=(value:unknown):value is string=>typeof value==='string'&&/^c-[A-Za-z0-9-]{1,64}$/.test(value);
+/**
+ * The conversation grant of a first PowerShell script (lib/step-up.ts, rule 5):
+ * the token that later scripts of the same conversation send as scriptGrant,
+ * and when it ends (epoch milliseconds). The browser keeps it in memory only.
+ */
+export type AssistantScriptGrant={token:string;expiresAt:number};
 export const assistantFinalJobStates:readonly string[]=['succeeded','failed','cancelled','expired'];

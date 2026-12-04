@@ -236,7 +236,7 @@ async function removeDeviceGroup(v:Viewer,value:unknown,confirm:unknown,admit:(r
  const affected=(column:'id'|'auth_principal')=>sql`IN (SELECT ${sql.ident(column)} FROM (${affectedUsers}) affected_user)`;
  const revocations=[
   sql`UPDATE jobs SET state='cancelled',parameters='{}',result='serverMessage.job.permissionChanged' WHERE actor_principal ${affected('auth_principal')} AND state='pending' AND ${admission}`,
-  ...['mfa_authenticator_challenges','mfa_management_proofs','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal ${affected('auth_principal')} AND ${admission}`),
+  ...['mfa_authenticator_challenges','mfa_management_proofs','assistant_script_grants','mfa_proofs','mfa_sessions','mfa_grants','passkey_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal ${affected('auth_principal')} AND ${admission}`),
   sql`DELETE FROM local_auth_sessions WHERE user_id ${affected('id')} AND ${admission}`,
   sql`UPDATE terminal_sessions SET state='closed',error='serverMessage.access.userRightsChanged' WHERE principal ${affected('auth_principal')} AND state IN ('opening','open') AND ${admission}`,
   sql`UPDATE rdp_sessions SET state='closed',key_envelope=NULL,error='serverMessage.access.userRightsChanged' WHERE principal ${affected('auth_principal')} AND state IN ('opening','open') AND ${admission}`,

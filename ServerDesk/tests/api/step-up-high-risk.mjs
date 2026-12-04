@@ -1,5 +1,5 @@
 // Opening a SYSTEM terminal, creating a personal registration (enroll) and device
-// removal need a fresh MFA step-up proof (managementToken). The proof is part of the write's admission and
+// removal need a fresh MFA step-up proof (managementToken); a conversation grant of the assistant is no proof. The proof is part of the write's admission and
 // consumed in the same batch. Validation and the existing preconditions answer
 // first. Rolling out a signed agent release (deploy) is routine: it relies on
 // the live MFA login session behind mfaSessionFence, reads no proof and leaves
@@ -98,11 +98,14 @@ try{
  const committedWith=(marker)=>batches.find(batch=>batch.some(sql=>sql.startsWith(marker)));
  const consumesProof=batch=>!!batch?.some(sql=>/^DELETE FROM mfa_management_proofs WHERE token_hash=\$\d+/.test(sql));
  const device=async(name,capabilities=['terminal','terminal-multi'],extra={})=>{const id=uuid();await insert('servers',{id,name,token_hash:'fixture-'+id,created_at:time,last_seen:time,management:1,snapshot:JSON.stringify({protocolVersion:3,agentVersion:'4.5.0',mode:'Management',agentCapabilities:capabilities}),...extra});return id;};
- // Missing, garbage, unknown and used tokens: 403 MFA_STEP_UP_REQUIRED and nothing changes.
+ // Missing, garbage, unknown and used tokens: 403 MFA_STEP_UP_REQUIRED and nothing changes. So does the
+ // live conversation grant of an assistant conversation in the same MFA session (lib/step-up.ts, rule 5):
+ // only the assistant's PowerShell run accepts it, never as managementToken of another step-up action.
  async function refusedWithout(label,actor,send,state){
-  for(const kind of ['missing','garbage','unknown','used']){
-   const b=await browser(actor),supplied={missing:undefined,garbage:'kein-token',unknown:token(),used:b.management}[kind];
+  for(const kind of ['missing','garbage','unknown','used','script grant']){
+   const b=await browser(actor),grant=token(),supplied={missing:undefined,garbage:'kein-token',unknown:token(),used:b.management,'script grant':grant}[kind];
    if(kind==='used')await deleteProof(b.management)();
+   if(kind==='script grant')await insert('assistant_script_grants',{token_hash:sha(grant),principal:actor.principal,session_hash:sha(b.session),server_id:uuid(),conversation_id:'c-'+uuid(),created_at:Date.now(),expires_at:Date.now()+3_600_000});
    const before=await state(),result=await send(b,supplied);
    check([result.status,result.body.code],[403,'MFA_STEP_UP_REQUIRED'],`${label} ${kind} token: 403 MFA_STEP_UP_REQUIRED (${result.body.error})`);
    check(await state(),before,`${label} ${kind} token: nothing is written`);

@@ -3,7 +3,8 @@
 // predicate. Kept actions ask, notification channel changes and assistant key
 // removal no longer ask, customer create and set-status never ask, and the
 // conditional rules (device group delete, maintenance save, customer edit) ask
-// only in their risky case. The module imports nothing.
+// only in their risky case. The conversation grant of assistant scripts lasts
+// 1 hour. The module imports nothing.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as stepUp from '../../lib/step-up.ts';
@@ -50,6 +51,8 @@ for(const action of ['set','set-idle-timeout','set-idle-mfa'])check(stepUp.sessi
 for(const action of ['save','set-enabled','add-mapping','remove-mapping','set-emergency-account','set-entra-only'])check(stepUp.entraSettingsActionNeedsStepUp(action),true,'entra '+action+' asks');
 check(stepUp.entraSettingsActionNeedsStepUp('test'),false,'entra test is routine');
 check([stepUp.assistantActionNeedsStepUp('run',{type:'powershell'}),stepUp.assistantActionNeedsStepUp('run',{type:'action'}),stepUp.assistantActionNeedsStepUp('ask',{type:'powershell'})],[true,false,false],'only an assistant PowerShell run asks');
+check([stepUp.assistantActionNeedsStepUp('run',{type:'powershell',scriptGrant:'x'}),stepUp.assistantActionNeedsStepUp('run',null)],[true,false],'a script with a conversation grant is still a step-up run: the grant replaces the proof only in the run itself');
+check(stepUp.assistantScriptGrantLifetimeMs,3_600_000,'a conversation grant lasts at most 1 hour, as the absolute lifetime of a terminal session');
 
 // ---- Assistant keys: saving asks, removal and the rest do not ----
 check(['set-organization-key','set-customer-key','remove-organization-key','remove-customer-key','test-organization-key','test-customer-key','set-personal-key','remove-personal-key','test-personal-key',undefined].map(stepUp.assistantSettingsActionNeedsStepUp),[true,true,false,false,false,false,false,false,false,false],'only saving an organization or customer key asks');

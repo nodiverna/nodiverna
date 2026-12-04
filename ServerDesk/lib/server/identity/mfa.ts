@@ -226,7 +226,7 @@ export async function issueSession(v:Viewer,{resetAttempts=false,request,passkey
  const sessionExists=sql`EXISTS (SELECT 1 FROM mfa_sessions WHERE token_hash = ${sessionHash} AND principal = ${key})`;
  // Row locks on the counters this login consumes; they only spare a retry.
  const locks=[...authenticatorGrant?.consume?[sql`SELECT id FROM mfa_authenticators WHERE id = ${authenticatorGrant.id} FOR UPDATE`]:[],...recoveryGrant?[sql`SELECT principal FROM mfa_accounts WHERE principal = ${key} FOR UPDATE`]:[]];
- const queries:Step[]=[...prelude?.statements??[],...locks,sql`DELETE FROM mfa_sessions WHERE expires_at <= ${time} OR idle_expires_at <= ${time}`,sql`DELETE FROM mfa_grants WHERE expires_at <= ${time}`,sql`DELETE FROM mfa_management_proofs WHERE expires_at <= ${time} OR NOT EXISTS (SELECT 1 FROM mfa_sessions s WHERE s.token_hash = mfa_management_proofs.session_hash AND s.idle_expires_at > ${time} AND s.expires_at > ${time})`,sql`DELETE FROM mfa_authenticator_challenges WHERE expires_at <= ${time} OR NOT EXISTS (SELECT 1 FROM mfa_sessions s WHERE s.token_hash = mfa_authenticator_challenges.session_hash AND s.idle_expires_at > ${time} AND s.expires_at > ${time})`];
+ const queries:Step[]=[...prelude?.statements??[],...locks,sql`DELETE FROM mfa_sessions WHERE expires_at <= ${time} OR idle_expires_at <= ${time}`,sql`DELETE FROM mfa_grants WHERE expires_at <= ${time}`,sql`DELETE FROM mfa_management_proofs WHERE expires_at <= ${time} OR NOT EXISTS (SELECT 1 FROM mfa_sessions s WHERE s.token_hash = mfa_management_proofs.session_hash AND s.idle_expires_at > ${time} AND s.expires_at > ${time})`,sql`DELETE FROM assistant_script_grants WHERE expires_at <= ${time} OR NOT EXISTS (SELECT 1 FROM mfa_sessions s WHERE s.token_hash = assistant_script_grants.session_hash AND s.idle_expires_at > ${time} AND s.expires_at > ${time})`,sql`DELETE FROM mfa_authenticator_challenges WHERE expires_at <= ${time} OR NOT EXISTS (SELECT 1 FROM mfa_sessions s WHERE s.token_hash = mfa_authenticator_challenges.session_hash AND s.idle_expires_at > ${time} AND s.expires_at > ${time})`];
  const bindInsert=queries.length;if(binding)queries.push(binding.bind);
  const sessionInsert=queries.length;
  const none=sql``;
@@ -285,7 +285,7 @@ export async function issueSession(v:Viewer,{resetAttempts=false,request,passkey
  // only while its MFA session is live, and a step-up binds exactly that one.
  const previous=mfaSessionToken(request);if(validToken(previous)){
   const previousHash=await hash(previous);
-  queries.push(...['mfa_management_proofs','mfa_authenticator_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE session_hash = ${previousHash} AND principal = ${key}`),sql`DELETE FROM mfa_sessions WHERE token_hash = ${previousHash} AND principal = ${key}`);
+  queries.push(...['mfa_management_proofs','assistant_script_grants','mfa_authenticator_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE session_hash = ${previousHash} AND principal = ${key}`),sql`DELETE FROM mfa_sessions WHERE token_hash = ${previousHash} AND principal = ${key}`);
  }
  if(binding)queries.push(...binding.finish);
  const results=audit?(await commitWithAudit(queries,{audit,guard:issued})).results:await commitAll(queries);
@@ -320,7 +320,7 @@ export async function logoutMfaStatements(request:Request,v:Viewer,idle=false,bo
  if(validToken(passkeyBrowser))queries.push(sql`DELETE FROM passkey_challenges WHERE principal = ${key} AND browser_hash = ${await hash(passkeyBrowser)}`);
  const sessions=new Set<string>();if(validToken(token))sessions.add(await hash(token));if(boundSessionHash&&validToken(boundSessionHash))sessions.add(boundSessionHash);
  for(const sessionHash of sessions){
-  queries.push(...['mfa_management_proofs','mfa_authenticator_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE session_hash = ${sessionHash} AND principal = ${key}`),sql`DELETE FROM mfa_sessions WHERE token_hash = ${sessionHash} AND principal = ${key}`);
+  queries.push(...['mfa_management_proofs','assistant_script_grants','mfa_authenticator_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE session_hash = ${sessionHash} AND principal = ${key}`),sql`DELETE FROM mfa_sessions WHERE token_hash = ${sessionHash} AND principal = ${key}`);
  }
  // An explicit sign-out also ends the MFA grant of this browser; an idle one keeps it.
  if(!idle)queries.push(...await grantLogoutStatements(request));
@@ -468,10 +468,12 @@ export async function confirmAuthenticator(request:Request,v:Viewer,p:Record<str
   // browser session, but invalidate all other sessions, every MFA grant and pending work.
   queries.push(
    sql`DELETE FROM mfa_sessions WHERE principal = ${key} AND token_hash != ${sessionHash} AND ${committed}`,
-   ...['mfa_grants','mfa_management_proofs','passkey_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal = ${key} AND ${committed}`),
+   ...['mfa_grants','mfa_management_proofs','assistant_script_grants','passkey_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal = ${key} AND ${committed}`),
    sql`DELETE FROM mfa_authenticator_challenges WHERE principal = ${key} AND id != ${id} AND ${committed}`,
   );
  }
+ // A new authenticator ends the assistant's conversation grants of every session too (lib/server/identity/script-grants.ts).
+ else queries.push(sql`DELETE FROM assistant_script_grants WHERE principal = ${key} AND ${committed}`);
  queries.push(
   sql`DELETE FROM mfa_attempts WHERE principal = ${key} AND ${committed}`,
   sql`DELETE FROM mfa_authenticator_challenges WHERE id = ${id} AND principal = ${key} AND session_hash = ${sessionHash}`,
@@ -538,11 +540,13 @@ export async function deleteAuthenticator(request:Request,v:Viewer,p:Record<stri
   ...['mfa_grants','mfa_authenticator_challenges','passkey_challenges'].map(table=>sql`DELETE FROM ${sql.ident(table)} WHERE principal = ${key} AND ${guard}`),
   // Other browsers' proofs go only together with the authenticator.
   sql`DELETE FROM mfa_management_proofs WHERE principal = ${key} AND token_hash != ${auth.tokenHash} AND ${guard}`,
+  // The assistant's conversation grants of every session, this one included.
+  sql`DELETE FROM assistant_script_grants WHERE principal = ${key} AND ${guard}`,
   sql`DELETE FROM mfa_authenticators WHERE id = ${id} AND principal = ${key} AND ${guard}`,
   ownProofDelete(auth),
  ],{audit:{actor:v.label,action:'Authenticator entfernt',target:v.label},guard,at:0});
- if(!audited||!results[5]?.rowCount){
-  if(!results[6]?.rowCount)throw new HttpError('apiError.mfa.stepUpRequired');
+ if(!audited||!results[6]?.rowCount){
+  if(!results[7]?.rowCount)throw new HttpError('apiError.mfa.stepUpRequired');
   await requireLiveSessions(request,v);
   throw new HttpError('apiError.mfa.authenticatorChangedConfirm');
  }
@@ -565,6 +569,7 @@ export async function disableMfa(request:Request,v:Viewer,managementToken:unknow
   sql`DELETE FROM mfa_accounts WHERE principal = ${key} AND ${guard}`,
   sql`DELETE FROM mfa_sessions WHERE principal = ${key} AND NOT EXISTS (SELECT 1 FROM mfa_accounts WHERE principal = ${key})`,
   sql`DELETE FROM mfa_management_proofs WHERE principal = ${key} AND NOT EXISTS (SELECT 1 FROM mfa_accounts WHERE principal = ${key})`,
+  sql`DELETE FROM assistant_script_grants WHERE principal = ${key} AND NOT EXISTS (SELECT 1 FROM mfa_accounts WHERE principal = ${key})`,
  ],{audit:{actor:v.label,action:'MFA deaktiviert',target:v.label},guard,at:0});
  if(audited&&results[tables.length]?.rowCount)return;
  if(await emergencyPrincipalFixed(key))throw new HttpError('apiError.mfa.emergencyFactorRequired');
@@ -584,6 +589,8 @@ export async function regenerateRecovery(request:Request,v:Viewer,managementToke
  const {results,audited}=await commitWithAudit([
   sql`UPDATE mfa_accounts SET recovery_hashes = ${recovery.hashes} WHERE principal = ${auth.key} AND (${auth.guard})`,
   ownProofDelete(auth),
+  // New recovery codes end the assistant's conversation grants (lib/server/identity/script-grants.ts), only with the renewal.
+  sql`DELETE FROM assistant_script_grants WHERE principal = ${auth.key} AND EXISTS (SELECT 1 FROM mfa_accounts WHERE principal = ${auth.key} AND recovery_hashes = ${recovery.hashes})`,
  ],{audit:{actor:v.label,action:'MFA-Wiederherstellungscodes erneuert',target:v.label},guard:sql`EXISTS (SELECT 1 FROM mfa_accounts WHERE principal = ${auth.key} AND recovery_hashes = ${recovery.hashes})`,at:1});
  if(!audited||!results[0]?.rowCount){
   if(!results[1]?.rowCount)throw new HttpError('apiError.mfa.stepUpRequired');
